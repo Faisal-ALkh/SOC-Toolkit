@@ -74,6 +74,7 @@ function matches(
   rows: Row[],
   c: Config,
   o: typeof options,
+  timed: boolean,
 ) {
   if (!rows.length) throw Error("Select indicators");
   const map = c[platform],
@@ -194,7 +195,7 @@ function matches(
         if (
           platform === "Elastic" &&
           (name === "@timestamp" ||
-            name === c.stamp ||
+            (timed && name === c.stamp) ||
             (!ip &&
               /^(?:source|destination|client|server|related)\.ip$/i.test(name)))
         )
@@ -282,7 +283,7 @@ export function render(
   o: typeof options,
   t: Window,
 ) {
-  const parts = matches(platform, rows, c, o),
+  const parts = matches(platform, rows, c, o, t !== null),
     sep = c.layout === "Compact" ? " " : "\n";
   return platform === "Elastic"
     ? elastic(parts, c, t, sep, o.leading)

@@ -120,7 +120,7 @@ The public repository [Faisal-ALkh/SOC-Toolkit](https://github.com/Faisal-ALkh/S
 
 ## Verification report
 
-The Windows build passed TypeScript, ESLint, 53 unit tests and 11 browser tests. Coverage includes opt-in time ranges, batch partitioning to 10,000 indicators, the Riyadh example, DST boundaries, keyboard navigation, an emulated 375-pixel viewport, clipboard fallback, CSV import, cancellation, storage and network behavior.
+The Windows build passed TypeScript, ESLint, 54 unit tests and 11 browser tests. Coverage includes opt-in time ranges, batch partitioning to 10,000 indicators, the Riyadh example, DST boundaries, keyboard navigation, an emulated 375-pixel viewport, clipboard fallback, CSV import, cancellation, storage and network behavior.
 
 Live provider checks used public test addresses and example domains for GeoJS, IPsum, Google Public DNS and registry RDAP. IPinfo, quota handling and supplied report fields were tested with fixtures. No authenticated VirusTotal or AbuseIPDB API calls were made. Queries were checked as generated text only. Safari, Firefox and physical mobile devices remain unverified.
 

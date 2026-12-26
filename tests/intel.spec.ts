@@ -338,6 +338,9 @@ test("Existing provider reports render locally with no lookups and no active con
     }),
   );
   await expect(page.locator("progress")).toHaveAttribute("value", "23");
+  await button(page, "Analyze").click();
+  await expect(page.locator("progress")).toHaveAttribute("value", "23");
+  await expect(button(page, "Copy Summary")).toBeVisible();
   await expect(page.locator("img")).toHaveCount(0);
   expect(calls).toEqual([]);
 });

@@ -177,3 +177,17 @@ test("Log timestamps are skipped and host ports remain traceable", () => {
   );
   assert.equal(rows[0].origins[0].original, "EXAMPLE.org:443");
 });
+
+test("A hidden timestamp field cannot block untimed KQL", () => {
+  const c = { ...defaults, stamp: defaults.Elastic.Domain };
+  const rows = [classify("example.org")];
+  assert.equal(
+    render("Elastic", rows, c, options, null),
+    render("Elastic", rows, defaults, options, null),
+  );
+  assert.throws(
+    () =>
+      render("Elastic", rows, c, options, bounds({ ...initial, range: "1h" })),
+    /compatible searchable field/,
+  );
+});

@@ -228,7 +228,6 @@ export function Intel({
             setAttached(local);
             setRow(local.row);
             setCards([local.card]);
-            setValue(local.row.value);
             return;
           } catch {
             return setError(
@@ -290,11 +289,11 @@ export function Intel({
       : "[redacted]"
     : row?.value;
   const exportInfo = restricted
-    ? { Type: "URL", Hostname: indicator!, Scope: row!.scope }
+    ? { Type: row!.type, Hostname: indicator!, Scope: row!.scope }
     : info;
   const exportSummary = restricted
     ? defang(indicator!) +
-      " · URL details omitted" +
+      " · Sensitive details omitted" +
       report.slice(report.indexOf("\n"))
     : report;
   return (
@@ -422,49 +421,43 @@ export function Intel({
                   .filter(Boolean)
                   .join("\n")}
               />
-              {!attached && (
-                <>
-                  <Clip label="Copy Summary" data={exportSummary} />
-                  {restricted && (
-                    <small>Exports omit sensitive URL details.</small>
-                  )}
-                  <Save
-                    label="JSON"
-                    file="investigation.json"
-                    data={JSON.stringify(
-                      {
-                        indicator,
-                        info: exportInfo,
-                        report: exportSummary,
-                        cards,
-                      },
-                      null,
-                      2,
-                    )}
-                  />
-                  <Save
-                    label="CSV"
-                    file="investigation.csv"
-                    data={csv([
-                      ["Source", "Field", "Value"],
-                      ["Local", "Indicator", indicator || ""],
-                      ...Object.entries(exportInfo).map(([k, v]) => [
-                        "Local",
-                        k,
-                        v,
-                      ]),
-                      ...cards.flatMap((x) =>
-                        Object.entries({
-                          status: x.status,
-                          time: x.time || "",
-                          link: x.link || "",
-                          ...x.data,
-                        }).map(([k, v]) => [x.name, k, v]),
-                      ),
-                    ])}
-                  />
-                </>
-              )}
+              <Clip label="Copy Summary" data={exportSummary} />
+              {restricted && <small>Exports omit sensitive details.</small>}
+              <Save
+                label="JSON"
+                file="investigation.json"
+                data={JSON.stringify(
+                  {
+                    indicator,
+                    info: exportInfo,
+                    report: exportSummary,
+                    cards,
+                  },
+                  null,
+                  2,
+                )}
+              />
+              <Save
+                label="CSV"
+                file="investigation.csv"
+                data={csv([
+                  ["Source", "Field", "Value"],
+                  ["Local", "Indicator", indicator || ""],
+                  ...Object.entries(exportInfo).map(([k, v]) => [
+                    "Local",
+                    k,
+                    v,
+                  ]),
+                  ...cards.flatMap((x) =>
+                    Object.entries({
+                      status: x.status,
+                      time: x.time || "",
+                      link: x.link || "",
+                      ...x.data,
+                    }).map(([k, v]) => [x.name, k, v]),
+                  ),
+                ])}
+              />
               <button onClick={() => send(row.value)}>Send to IOC Sweep</button>
             </div>
           </section>
