@@ -1,4 +1,6 @@
 import { geoInfo, reverseName, feedUrl, feedResult } from "./ipEvidence";
+import { snapshotUrl, snapshotResult } from "./reputation";
+import { ipinfoLookup } from "./ipinfo";
 import { network } from "./network";
 import { parse } from "tldts";
 import { classify, type Row } from "./ioc";
@@ -65,13 +67,14 @@ export function inspect(row: Row) {
   return data;
 }
 async function readText(url: string, signal: AbortSignal) {
+  const shared = url === feedUrl || url === snapshotUrl;
   const r = await fetch(url, {
     signal,
     credentials: "omit",
     referrerPolicy: "no-referrer",
-    cache: url === feedUrl ? "no-cache" : "no-store",
+    cache: shared ? "no-cache" : "no-store",
     redirect: "error",
-    mode: url === feedUrl ? "same-origin" : "cors",
+    mode: shared ? "same-origin" : "cors",
   });
   if (!r.ok)
     throw Error(
@@ -91,7 +94,7 @@ async function readText(url: string, signal: AbortSignal) {
     const { value, done } = await reader.read();
     if (done) break;
     s += decoder.decode(value, { stream: true });
-    if (s.length > (url === feedUrl ? 16000000 : 1000000)) {
+    if (s.length > (shared ? 16000000 : 1000000)) {
       await reader.cancel();
       throw Error("Unavailable");
     }
@@ -225,13 +228,36 @@ export function plan(row: Row, c: Config, full = false) {
         status: "Loading",
         get: (signal) => network(v, signal),
       });
-    if (c.ipsum && host.type === "IPv4")
+    if (c.ipinfo)
+      plans.push({
+        name: "IPinfo Lite",
+        link: "https://ipinfo.io/",
+        status: "Loading",
+        get: (signal) => ipinfoLookup(v, signal),
+      });
+    if (c.ipsum && host.type === "IPv4") {
       plans.push({
         name: "IPsum",
         link: "https://github.com/stamparm/ipsum",
         status: "Loading",
         get: async (signal) => feedResult(await readText(feedUrl, signal), v),
       });
+      let shared: Promise<unknown> | undefined;
+      for (const [name, link] of [
+        ["CINS Army", "https://cinsscore.com/"],
+        ["Feodo Tracker", "https://feodotracker.abuse.ch/blocklist/"],
+      ] as const)
+        plans.push({
+          name,
+          link,
+          status: "Loading",
+          get: async (signal) => {
+            const snapshot = await (shared ??= read(snapshotUrl, signal));
+            signal.throwIfAborted();
+            return snapshotResult(name, snapshot, v);
+          },
+        });
+    }
     if (c.dns) {
       const url =
         "https://dns.google/resolve?name=" + reverseName(v) + "&type=PTR";
@@ -312,7 +338,15 @@ export async function lookup(
 ): Promise<Card> {
   const { name, link } = p;
   const timeout = AbortSignal.timeout(
-    ["DB-IP Lite", "IPsum"].includes(name) ? 30000 : 10000,
+    [
+      "DB-IP Lite",
+      "IPinfo Lite",
+      "IPsum",
+      "CINS Army",
+      "Feodo Tracker",
+    ].includes(name)
+      ? 30000
+      : 10000,
   );
   try {
     const data = await p.get!(AbortSignal.any([controller.signal, timeout]));
@@ -340,7 +374,7 @@ export async function lookup(
   }
 }
 export function summary(row: Row, cards: Card[]) {
-  const supplied = cards.find((x) => x.name.includes("supplied report"));
+  const supplied = cards.filter((x) => x.name.includes("supplied report"));
   const lines = [
     (row.type === "URL" ? defang(row.value) : row.value) +
       " · " +
@@ -363,10 +397,17 @@ export function summary(row: Row, cards: Card[]) {
     "List check",
     "Feed updated",
     "Freshness",
+    "Malware",
+    "Last online",
+    "Snapshot retrieved",
+    "Latest source observation",
+    "as domain",
   ];
   for (const card of results) {
     const facts = Object.entries(card.data!).filter(
-      ([key]) => fields.includes(key) || card === supplied,
+      ([key]) =>
+        fields.includes(key) ||
+        (key !== "Attribution" && supplied.includes(card)),
     );
     if (facts.length)
       lines.push(
@@ -375,7 +416,7 @@ export function summary(row: Row, cards: Card[]) {
           facts.map(([k, v]) => k + " " + String(v).slice(0, 120)).join(" · "),
       );
   }
-  if (supplied) lines.push(supplied.status);
+  for (const card of supplied) lines.push(card.name + " — " + card.status);
   for (const k of ["country", "city", "region", "asn"]) {
     const unique = new Set(
       results
@@ -389,7 +430,9 @@ export function summary(row: Row, cards: Card[]) {
     );
     if (unique.size > 1)
       lines.push(
-        "Sources disagree on " + k + ". Review each source separately.",
+        k === "country"
+          ? "Sources disagree on country. Network registration can differ from geolocation."
+          : "Sources disagree on " + k + ". Review each source separately.",
       );
   }
   if (cards.some((x) => x.status === "Loading"))
@@ -403,14 +446,16 @@ export function summary(row: Row, cards: Card[]) {
     )
   )
     lines.push("External lookup skipped for this address or name.");
-  else if (!supplied && !cards.some((x) => x.data?.["List check"]))
+  else if (!supplied.length && !cards.some((x) => x.data?.["List check"]))
     lines.push(
       cards.some((x) => x.name === "IPsum")
         ? "Blocklist evidence unavailable."
         : "Reputation unconfirmed.",
     );
   if (cards.some((x) => x.data?.["List check"]))
-    lines.push("A blocklist check alone cannot establish safety.");
+    lines.push("Lists may overlap. A missing entry cannot establish safety.");
+  for (const card of results.filter((x) => x.name.startsWith("IPinfo")))
+    lines.push(card.data!.dataset || "IP data by IPinfo · https://ipinfo.io/");
   if (results.some((x) => x.name === "DB-IP Lite"))
     lines.push("IP Geolocation by DB-IP · https://db-ip.com/");
   return lines.join("\n");

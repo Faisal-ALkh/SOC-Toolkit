@@ -210,13 +210,14 @@ test("No API key fields or prompts, even with old preferences or disabled source
   await expect(page.getByLabel("Theme", { exact: true })).toHaveValue("Light");
   await expect(page.locator('input[type="password"]')).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText(
-    /API key|IPinfo Lite|token required/i,
+    /API key|IPinfo Lite token|token required/i,
   );
   for (const label of [
     "Google Public DNS",
     "GeoJS location & ASN",
     "DB-IP Lite ranges",
-    "IPsum blocklists",
+    "IPinfo Lite ranges",
+    "IPsum, CINS Army and Feodo Tracker",
   ])
     await page.getByLabel(label, { exact: true }).uncheck();
   await page.getByLabel("Splunk index", { exact: true }).fill("fixture_index");
@@ -229,7 +230,7 @@ test("No API key fields or prompts, even with old preferences or disabled source
   await analyze(page, "8.8.8.8");
   await expect(page.locator(".reportLinks a")).toHaveCount(3);
   await expect(page.locator("body")).not.toContainText(
-    /API key|IPinfo Lite|token required/i,
+    /API key|IPinfo Lite token|token required/i,
   );
   await button(page, "Clear All").click();
   await expect(field(page)).toHaveValue("");
@@ -263,6 +264,28 @@ test("Keyless IP shows independent attribution, blocklist evidence, PTR and quot
       });
     return r.abort();
   });
+  let snapshots = 0;
+  await page.route(baseURL + "network/reputation.json", async (r) => {
+    snapshots++;
+    const retrieved = new Date().toISOString();
+    await r.fulfill({
+      json: {
+        version: 1,
+        cins: { retrieved, ips: ["8.8.8.8"] },
+        feodo: {
+          retrieved,
+          entries: [
+            {
+              ip: "8.8.8.8",
+              malware: "Fixture",
+              firstSeen: "2020-01-01",
+              lastOnline: "2020-01-10",
+            },
+          ],
+        },
+      },
+    });
+  });
   let feedLoads = 0;
   await page.route(baseURL + "network/ipsum.txt", async (r) => {
     feedLoads++;
@@ -293,13 +316,22 @@ test("Keyless IP shows independent attribution, blocklist evidence, PTR and quot
     "get.geojs.io",
   ]);
   expect(feedLoads).toBe(1);
+  await expect(card(page, "CINS Army")).toContainText("Listed in CINS Army");
+  await expect(card(page, "Feodo Tracker")).toContainText(
+    "Historical records only",
+  );
+  await expect(card(page, "Feodo Tracker")).toContainText("2020-01-10");
+  expect(snapshots).toBe(1);
+  await expect(card(page, "IPinfo Lite")).toContainText("AS15169", {
+    timeout: 30000,
+  });
   await expect(page.locator(".reportLinks a")).toHaveText([
     "VirusTotal",
     "IPinfo",
     "AbuseIPDB",
   ]);
   await expect(page.locator("body")).not.toContainText(
-    /API key|IPinfo Lite|token required/i,
+    /API key|IPinfo Lite token|token required/i,
   );
   await checkStorage(page);
 });
@@ -345,4 +377,95 @@ test("Existing provider reports render locally with no lookups and no active con
   await expect(button(page, "Copy Summary")).toBeVisible();
   await expect(page.locator("img")).toHaveCount(0);
   expect(calls).toEqual([]);
+});
+
+test("Three local reports match one IP, reject mixed identities and export only the result", async ({
+  page,
+}) => {
+  const calls = await intercept(page);
+  const network: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/network/")) network.push(r.url());
+  });
+  await page.goto("./#intelligence");
+  await page.getByText("View existing reports", { exact: true }).click();
+  const input = page.locator('input[type="file"][multiple]');
+  const file = (name: string, value: unknown) => ({
+    name: name + ".json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(value)),
+  });
+  const ip = "8.8.8.8";
+  const vt = file("vt", {
+    data: {
+      id: ip,
+      type: "ip_address",
+      attributes: { last_analysis_stats: { malicious: 2, harmless: 3 } },
+    },
+  });
+  const abuse = file("abuse", {
+    data: { ipAddress: ip, abuseConfidenceScore: 17 },
+  });
+  const info = file("info", {
+    ip,
+    asn: "AS15169",
+    as_name: "Fixture ASN",
+    country_code: "US",
+    country: "United States",
+    token: "ignore-this-value",
+  });
+  await input.setInputFiles([
+    vt,
+    abuse,
+    file("other", { ip: "1.1.1.1", asn: "AS13335" }),
+  ]);
+  await expect(page.getByRole("alert")).toContainText("same IP");
+  await expect(page.locator(".suppliedGrid")).toHaveCount(0);
+  await input.setInputFiles([vt, abuse, info]);
+  const grid = page.locator(".suppliedGrid");
+  await expect(grid.locator("section")).toHaveCount(3);
+  await expect(grid).toContainText("2 malicious / 5 total engine results");
+  await expect(grid).toContainText("Fixture ASN");
+  await expect(grid.locator("progress")).toHaveAttribute("value", "17");
+  await expect(button(page, "Analyze")).toBeDisabled();
+  await expect(page.locator("body")).not.toContainText("ignore-this-value");
+  const wait = page.waitForEvent("download");
+  await button(page, "JSON").click();
+  const download = await wait;
+  const text = (await import("node:fs")).readFileSync(
+    await download.path(),
+    "utf8",
+  );
+  expect(text).not.toContain("ignore-this-value");
+  const exported = JSON.parse(text);
+  expect(exported.cards).toHaveLength(3);
+  for (const value of ["2 / 5", "17/100", "AS15169"])
+    expect(exported.report).toContain(value);
+  await page.setViewportSize({ width: 375, height: 800 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
+    375,
+  );
+  await button(page, "Clear All").click();
+  await expect(grid).toHaveCount(0);
+  await analyze(
+    page,
+    JSON.stringify({
+      ip,
+      asn: "AS15169",
+      country_code: "US",
+      country: "United States",
+    }),
+  );
+  await expect(grid).toContainText("AS15169");
+  await page.getByText("View existing reports", { exact: true }).click();
+  await input.setInputFiles([vt, vt]);
+  await expect(page.getByRole("alert")).toContainText(
+    "one report per provider",
+  );
+  await expect(grid).toHaveCount(0);
+  await expect(button(page, "JSON")).toHaveCount(0);
+  await button(page, "Clear All").click();
+  expect(calls).toEqual([]);
+  expect(network).toEqual([]);
+  await checkStorage(page);
 });

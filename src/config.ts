@@ -45,6 +45,7 @@ export const defaults = {
   rdap: true,
   geo: true,
   database: true,
+  ipinfo: true,
   ipsum: true,
   index: "*",
   stamp: "@timestamp",
@@ -114,6 +115,7 @@ export function preferences(c: Config) {
     rdap,
     geo,
     database,
+    ipinfo,
     ipsum,
   } = c;
   return {
@@ -128,6 +130,7 @@ export function preferences(c: Config) {
     rdap,
     geo,
     database,
+    ipinfo,
     ipsum,
   };
 }
@@ -147,7 +150,7 @@ export function validate(s: string) {
         ? list.includes(String(v)) && typeof v === "string"
         : k === "count"
           ? Number.isInteger(v) && Number(v) >= 1 && Number(v) <= 10
-          : ["dns", "rdap", "geo", "database", "ipsum"].includes(k) &&
+          : ["dns", "rdap", "geo", "database", "ipinfo", "ipsum"].includes(k) &&
             typeof v === "boolean")
     )
       throw Error("Invalid settings entry");

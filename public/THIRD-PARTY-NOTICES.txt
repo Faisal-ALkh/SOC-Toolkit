@@ -513,3 +513,18 @@ Monthly CSV ranges converted to a compressed binary index. The dataset header an
 IPsum Threat Intelligence Feed by Miroslav Stampar (https://github.com/stamparm/ipsum)
 Unlicense https://unlicense.org/
 The bundled IPv4 list retains its source header and update timestamp.
+
+IP data by IPinfo (https://ipinfo.io/) from IPinfo Lite (https://ipinfo.io/lite)
+Reduced CSV mirror by Alice39s at https://github.com/Alice39s/ipinfo-csv-lite
+The reduced CSV is converted to compressed IPv4 and IPv6 prefix indexes.
+The source data and the adapted indexes are released under CC BY-SA 4.0
+https://creativecommons.org/licenses/by-sa/4.0/
+Dataset release dates are included in the indexes and displayed with results.
+
+CINS Army List, Sentinel IPS (https://cinsscore.com/)
+Public IPv4 list converted to a dated JSON snapshot.
+https://cinsscore.com/list/ci-badguys.txt
+
+Feodo Tracker, abuse.ch (https://feodotracker.abuse.ch/blocklist/)
+Historical IP address, malware and observation fields extracted from public JSON.
+CC0, https://abuse.ch/terms-of-use/

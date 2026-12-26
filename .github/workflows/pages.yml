@@ -27,7 +27,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm test
-      - name: Prepare DB-IP Lite ranges and IPsum snapshot
+      - name: Prepare local network and reputation datasets
         run: npm run network-data
       - name: Type-check and build
         run: npm run build

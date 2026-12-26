@@ -415,7 +415,7 @@ test("IPv6 report links and source data keep provider attribution and uncertaint
   );
   assert.deepEqual(
     p.filter((x) => x.get).map((x) => x.name),
-    ["GeoJS", "DB-IP Lite", "Reverse DNS"],
+    ["GeoJS", "DB-IP Lite", "IPinfo Lite", "Reverse DNS"],
   );
   const data = { country: "United States" };
   const result = summary(ip, [
@@ -604,6 +604,7 @@ test("A disabled source never schedules a request, public input requires explici
     rdap: false,
     geo: false,
     database: false,
+    ipinfo: false,
     ipsum: false,
   };
   for (const value of [

@@ -5,7 +5,7 @@ import { eligible, sensitive, type Card } from "./providers";
 type Obj = Record<string, unknown>;
 type Facts = Record<string, string>;
 type Detail = {
-  kind: "VirusTotal" | "AbuseIPDB";
+  kind: "VirusTotal" | "AbuseIPDB" | "IPinfo";
   fields: Facts;
   counts?: Facts;
   malicious?: number;
@@ -19,7 +19,7 @@ type Detail = {
 };
 function invalid(): never {
   throw Error(
-    "Expected one valid VirusTotal v3 object or AbuseIPDB v2 check response.",
+    "Expected a VirusTotal v3, AbuseIPDB v2 check or IPinfo Lite/legacy report.",
   );
 }
 function object(v: unknown): Obj {
@@ -78,9 +78,7 @@ function single(text: string): Obj {
     }
     if (stack.length > 64) invalid();
   }
-  if (Object.keys(root).some((key) => !["data", "meta", "links"].includes(key)))
-    invalid();
-  return object(root.data);
+  return root;
 }
 function identity(id: unknown, kind: string) {
   if (typeof id !== "string" || !id || id.length > 8192) invalid();
@@ -103,6 +101,99 @@ function identity(id: unknown, kind: string) {
       invalid();
   } else if (kind !== "file" || row.type !== "SHA-256") invalid();
   return row;
+}
+
+function ipinfo(d: Obj) {
+  const row = identity(d.ip, "ip_address");
+  // Only project fields from IPinfo's flat Lite or legacy response. Never
+  // forward a readme link, access token, or arbitrary report metadata.
+  if (
+    ["data", "id", "ipAddress", "attributes", "type", "error"].some((k) =>
+      Object.hasOwn(d, k),
+    )
+  )
+    invalid();
+  const field = (key: string, format?: RegExp) => {
+    const v = d[key];
+    if (v == null || v === "") return "";
+    if (
+      typeof v !== "string" ||
+      v.length > 256 ||
+      /[\p{Cc}\p{Cf}]|:\/\/|(?:token|password|key)\s*[:=]|bearer\s+/iu.test(
+        v,
+      ) ||
+      (format && !format.test(v))
+    )
+      invalid();
+    return v.trim();
+  };
+  const lite = [
+    "asn",
+    "as_domain",
+    "as_name",
+    "continent_code",
+    "country_code",
+    "continent",
+  ].some((k) => Object.hasOwn(d, k));
+  const legacy = [
+    "org",
+    "loc",
+    "hostname",
+    "postal",
+    "region",
+    "city",
+    "timezone",
+  ].some((k) => Object.hasOwn(d, k));
+  if (lite && legacy) invalid();
+  for (const flag of ["anycast", "bogon"])
+    if (d[flag] != null && typeof d[flag] !== "boolean") invalid();
+  const code = field(lite ? "country_code" : "country", /^[A-Z]{2}$/);
+  const org = field("org");
+  const parsed = /^(AS\d{1,10})(?:\s+(.+))?$/.exec(org);
+  const asn = field("asn", /^AS\d{1,10}$/) || parsed?.[1];
+  if (asn && Number(asn.slice(2)) > 4294967295) invalid();
+  const loc = field("loc", /^-?\d{1,2}(?:\.\d+)?,-?\d{1,3}(?:\.\d+)?$/);
+  if (loc) {
+    const [lat, lon] = loc.split(",").map(Number);
+    if (Math.abs(lat) > 90 || Math.abs(lon) > 180) invalid();
+  }
+  if (!code && !asn && !org && !loc && d.bogon !== true) invalid();
+  const data = facts({
+    country: lite ? field("country") : code,
+    "country code": code,
+    continent: field("continent"),
+    "continent code": field("continent_code", /^(AF|AN|AS|EU|NA|OC|SA)$/),
+    asn,
+    "as name": field("as_name") || parsed?.[2],
+    "as domain": field("as_domain"),
+    organization: !parsed ? org : "",
+    hostname: field("hostname"),
+    city: field("city"),
+    region: field("region"),
+    postal: field("postal"),
+    "time zone": field("timezone"),
+    "estimated coordinates": loc,
+    anycast: d.anycast,
+    bogon: d.bogon,
+    Attribution: "IP data by IPinfo · https://ipinfo.io/",
+  });
+  if (code)
+    data.Flag = String.fromCodePoint(
+      ...Array.from(code, (c) => c.charCodeAt(0) + 127397),
+    );
+  const card: Card = {
+    name: "IPinfo · supplied report",
+    status: "Supplied network data",
+    data,
+  };
+  if (eligible(row)) card.link = "https://ipinfo.io/" + row.value;
+  const details: Detail = {
+    kind: "IPinfo",
+    fields: Object.fromEntries(
+      Object.entries(data).filter(([key]) => key !== "Attribution"),
+    ),
+  };
+  return { row, card, details };
 }
 
 function signature(info: Obj) {
@@ -167,6 +258,10 @@ function abuse(d: Obj) {
     invalid();
   const reports = list(d.reports).map(object);
   const data = facts({
+    "country code":
+      typeof d.countryCode === "string" && /^[a-z]{2}$/i.test(d.countryCode)
+        ? d.countryCode.toUpperCase()
+        : undefined,
     "Abuse confidence": score + "/100",
     "Total reports": d.totalReports == null ? undefined : count(d.totalReports),
     "Distinct reporters":
@@ -179,6 +274,10 @@ function abuse(d: Obj) {
     kind: "AbuseIPDB",
     score,
     fields: facts({
+      "Total reports": data["Total reports"],
+      "Distinct reporters": data["Distinct reporters"],
+      "Last report": data["Last report"],
+      "Report window": data["Report window"],
       ISP: d.isp,
       Domain: d.domain,
       "Usage type": d.usageType,
@@ -211,7 +310,11 @@ export function parseReport(source: string): {
   card: Card;
   details: unknown;
 } {
-  const d = single(source);
+  const root = single(source);
+  if (Object.hasOwn(root, "ip")) return ipinfo(root);
+  if (Object.keys(root).some((key) => !["data", "meta", "links"].includes(key)))
+    invalid();
+  const d = object(root.data);
   if (Object.hasOwn(d, "ipAddress")) return abuse(d);
   const a = object(d.attributes),
     kind = text(d.type);
@@ -263,6 +366,20 @@ export function parseReport(source: string): {
           ? "Zero detections"
           : "Unknown";
   const data = facts({
+    "country code":
+      kind === "ip_address" &&
+      typeof a.country === "string" &&
+      /^[a-z]{2}$/i.test(a.country)
+        ? a.country.toUpperCase()
+        : undefined,
+    asn:
+      kind === "ip_address" &&
+      typeof a.asn === "number" &&
+      Number.isSafeInteger(a.asn) &&
+      a.asn > 0 &&
+      a.asn < 4294967295
+        ? "AS" + a.asn
+        : undefined,
     "Report type": kind,
     "Analysis date": date(a.last_analysis_date),
     "Malicious engines":
@@ -277,6 +394,9 @@ export function parseReport(source: string): {
     total,
     malicious,
     fields: facts({
+      "Report type": data["Report type"],
+      "Analysis date": data["Analysis date"],
+      "Suspicious engines": data["Suspicious engines"],
       Reputation: a.reputation,
       "Malicious community votes": votes.malicious,
       "Harmless community votes": votes.harmless,
@@ -466,6 +586,11 @@ export function ReportDetails({ details }: { details: unknown }) {
         </>
       )}
       <Facts fields={d.fields} />
+      {d.kind === "IPinfo" && (
+        <a href="https://ipinfo.io/" target="_blank" rel="noopener noreferrer">
+          IP data by IPinfo
+        </a>
+      )}
       {d.signature && (
         <>
           <h3>Digital signature</h3>

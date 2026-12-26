@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { ReportFiles } from "./ReportFiles";
 import { parseReport, ReportDetails } from "./Reports";
 import {
   Search,
@@ -41,14 +42,18 @@ function Facts({ data }: { data: Evidence }) {
 
 function Overview({ cards }: { cards: Card[] }) {
   const get = (name: string) => cards.find((x) => x.name === name);
-  const location = [get("GeoJS"), get("DB-IP Lite")].find(
+  const location = [get("GeoJS"), get("IPinfo Lite"), get("DB-IP Lite")].find(
     (x) => x?.data?.country,
   );
-  const owner = [get("DB-IP Lite"), get("GeoJS")].find((x) => x?.data?.asn);
-  const feed = get("IPsum");
+  const owner = [get("IPinfo Lite"), get("DB-IP Lite"), get("GeoJS")].find(
+    (x) => x?.data?.asn,
+  );
+  const feeds = cards.filter((x) =>
+    ["IPsum", "CINS Army", "Feodo Tracker"].includes(x.name),
+  );
   const geo = location?.data;
-  const block = feed?.data;
-  if (!cards.some((x) => x.time || x.status === "Loading")) return null;
+
+  if (!owner && !geo && !feeds.length) return null;
   return (
     <div className="intelOverview" aria-live="polite">
       {owner && (
@@ -83,16 +88,18 @@ function Overview({ cards }: { cards: Card[] }) {
           </span>
         </div>
       )}
-      {feed && (
+      {feeds.length > 0 && (
         <div>
           <small>
-            <ListChecks /> IPsum · IPv4
+            <ListChecks /> IPv4 reputation
           </small>
-          <strong>{feed.status}</strong>
-          <span>
-            {block?.["Feed updated"]?.slice(0, 10)}{" "}
-            {block?.Freshness || (block ? "· Not a safety verdict" : "")}
-          </span>
+          {feeds.map((feed) => (
+            <span key={feed.name} className="feedStatus">
+              <b>{feed.name}</b> {feed.status}
+              {feed.data?.Freshness && <em> · Historical</em>}
+            </span>
+          ))}
+          <span>Lists may overlap. No match does not establish safety.</span>
         </div>
       )}
     </div>
@@ -109,11 +116,17 @@ function Source({ card: x }: { card: Card }) {
       ? Clock
       : manual
         ? ExternalLink
-        : x.data && Object.keys(x.data).length
-          ? CircleCheck
-          : CircleAlert;
+        : /^Listed|^Historical botnet/.test(x.status)
+          ? CircleAlert
+          : x.data && Object.keys(x.data).length
+            ? CircleCheck
+            : CircleAlert;
   return (
-    <section className="source">
+    <section
+      className={
+        /^Listed|^Historical botnet/.test(x.status) ? "source listed" : "source"
+      }
+    >
       <h3>{x.name}</h3>
       <p className="accent">
         <Icon /> {x.status}
@@ -141,15 +154,17 @@ function Source({ card: x }: { card: Card }) {
         <a href={x.link} rel="noreferrer noopener" target="_blank">
           {x.name === "DB-IP Lite"
             ? "IP Geolocation by DB-IP"
-            : x.name === "VirusTotal · URL"
-              ? "Provider search"
-              : x.name === "CIRCL hashlookup"
-                ? "Check known file"
-                : x.name === "IPsum"
-                  ? "Feed source"
-                  : x.name === "GeoJS" || x.name === "Reverse DNS"
-                    ? "Open record"
-                    : "Open report"}{" "}
+            : x.name.startsWith("IPinfo")
+              ? "IP data by IPinfo"
+              : x.name === "VirusTotal · URL"
+                ? "Provider search"
+                : x.name === "CIRCL hashlookup"
+                  ? "Check known file"
+                  : ["IPsum", "CINS Army", "Feodo Tracker"].includes(x.name)
+                    ? "Feed source"
+                    : x.name === "GeoJS" || x.name === "Reverse DNS"
+                      ? "Open record"
+                      : "Open report"}{" "}
           <ExternalLink />
         </a>
       )}
@@ -180,16 +195,23 @@ export function Intel({
     [cards, setCards] = useState<Card[]>([]),
     [choices, setChoices] = useState<Row[]>([]),
     [error, setError] = useState("");
-  const [attached, setAttached] = useState<ReturnType<typeof parseReport>>();
+  const [attached, setAttached] = useState<ReturnType<typeof parseReport>[]>();
+  const [resetKey, invalidate] = useState(0);
   const ref = useRef<AbortController | null>(null);
   useEffect(() => () => ref.current?.abort(), []);
-  function clear() {
+  function clear(importing = false) {
     ref.current?.abort();
+    if (!importing) invalidate((n) => n + 1);
     setAttached(undefined);
     setCards([]);
     setRow(undefined);
     setError("");
     setChoices([]);
+  }
+  function showReports(reports: ReturnType<typeof parseReport>[]) {
+    setAttached(reports);
+    setRow(reports[0].row);
+    setCards(reports.map((x) => x.card));
   }
   function analyze(x?: Row) {
     clear();
@@ -204,16 +226,31 @@ export function Intel({
             "Invalid JSON. Check the original report or enter one indicator.",
           );
         }
-        if (obj?.data?.attributes || obj?.data?.ipAddress || obj?.data?.type) {
+        if (
+          obj?.data?.attributes ||
+          obj?.data?.ipAddress ||
+          obj?.data?.type ||
+          (obj &&
+            Object.hasOwn(obj, "ip") &&
+            [
+              "country",
+              "country_code",
+              "asn",
+              "org",
+              "loc",
+              "bogon",
+              "as_domain",
+              "continent_code",
+              "hostname",
+            ].some((k) => Object.hasOwn(obj, k)))
+        ) {
           try {
             const local = parseReport(raw);
-            setAttached(local);
-            setRow(local.row);
-            setCards([local.card]);
+            showReports([local]);
             return;
           } catch {
             return setError(
-              "Unsupported report. Paste a single VirusTotal v3 object or AbuseIPDB v2 check response.",
+              "Unsupported report. Use VirusTotal v3, AbuseIPDB v2 or IPinfo JSON.",
             );
           }
         }
@@ -259,8 +296,9 @@ export function Intel({
   }
   const info = row ? inspect(row) : {},
     report = row ? summary(row, cards) : "";
-  if (attached?.card.data?.["Digital signature"])
-    info["Digital signature"] = attached.card.data["Digital signature"];
+  const signature = attached?.find((x) => x.card.data?.["Digital signature"])
+    ?.card.data?.["Digital signature"];
+  if (signature) info["Digital signature"] = signature;
   const restricted =
     row &&
     ((row.type === "URL" && sensitive(row.value)) ||
@@ -278,17 +316,19 @@ export function Intel({
       " · Sensitive details omitted" +
       report.slice(report.indexOf("\n"))
     : report;
-  const links = cards.filter(
-    (x) =>
-      [
-        "VirusTotal",
-        "IPinfo",
-        "AbuseIPDB",
-        "VirusTotal · file",
-        "VirusTotal · domain",
-      ].includes(x.name) && x.link,
-  );
-  const checks = cards.filter((x) => !links.includes(x));
+  const links = attached
+    ? cards.filter((x) => x.link)
+    : cards.filter(
+        (x) =>
+          [
+            "VirusTotal",
+            "IPinfo",
+            "AbuseIPDB",
+            "VirusTotal · file",
+            "VirusTotal · domain",
+          ].includes(x.name) && x.link,
+      );
+  const checks = attached ? [] : cards.filter((x) => !links.includes(x));
   return (
     <>
       <section>
@@ -344,11 +384,26 @@ export function Intel({
           </button>
         </div>
         <details>
-          <summary>View an existing report</summary>
+          <summary>View existing reports</summary>
           <p>
-            Paste an authorized VirusTotal v3 or AbuseIPDB v2 check response
-            into the same field to view it locally.
+            Open VirusTotal, AbuseIPDB and IPinfo JSON files for the same IP
+            together, or paste a single report above. Files stay in this
+            browser.
           </p>
+          <ReportFiles
+            resetKey={resetKey}
+            onStart={() => {
+              clear(true);
+              setValue("");
+              setScope("Domain only");
+            }}
+            onLoad={(reports) => {
+              clear();
+              setValue("");
+              setScope("Domain only");
+              showReports(reports);
+            }}
+          />
         </details>
         {error && <p role="alert">{error}</p>}
         {!!choices.length && (
@@ -458,7 +513,13 @@ export function Intel({
               <button onClick={() => send(row.value)}>Send to IOC Sweep</button>
             </div>
           </section>
-          {attached && <ReportDetails details={attached.details} />}
+          {attached && (
+            <div className="suppliedGrid">
+              {attached.map((x) => (
+                <ReportDetails key={x.card.name} details={x.details} />
+              ))}
+            </div>
+          )}
           {checks.length > 0 && (
             <>
               <h2>

@@ -711,10 +711,13 @@ dt {
   .sources {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .sources:has(.source:nth-child(4):last-child) .source:nth-child(4) {
+  .sources:has(.source:nth-child(3n + 1):last-child) .source:last-child {
     grid-column: 1/-1;
   }
-  .sources:has(.source:nth-child(4):last-child) .source:nth-child(4) dl > div {
+  .sources:has(.source:nth-child(3n + 1):last-child)
+    .source:last-child
+    dl
+    > div {
     grid-template-columns: 140px 1fr;
   }
 }
@@ -735,4 +738,30 @@ dt {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.suppliedGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 14px;
+}
+.suppliedGrid > section {
+  min-width: 0;
+  padding: 18px;
+}
+.feedStatus b {
+  color: var(--text);
+  margin-right: 5px;
+}
+.feedStatus em {
+  color: var(--muted);
+}
+
+.source.listed p.accent,
+.source.listed p.accent svg {
+  color: #ffbf71;
+}
+.light .source.listed p.accent,
+.light .source.listed p.accent svg {
+  color: #994700;
 }

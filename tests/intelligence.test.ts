@@ -96,7 +96,15 @@ test("Public IP plans work without keys, protect sensitive inputs and limit disc
     plan(classify("8.8.8.8"), defaults)
       .filter((c) => c.get)
       .map((c) => c.name),
-    ["GeoJS", "DB-IP Lite", "IPsum", "Reverse DNS"],
+    [
+      "GeoJS",
+      "DB-IP Lite",
+      "IPinfo Lite",
+      "IPsum",
+      "CINS Army",
+      "Feodo Tracker",
+      "Reverse DNS",
+    ],
   );
   assert.equal(reverseName("192.0.2.8"), "8.2.0.192.in-addr.arpa");
   assert.equal(

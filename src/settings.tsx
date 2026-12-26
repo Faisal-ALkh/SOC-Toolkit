@@ -302,7 +302,12 @@ export function Settings({
             set={(database) => patch({ database })}
           />
           <Toggle
-            label="IPsum blocklists"
+            label="IPinfo Lite ranges"
+            value={c.ipinfo}
+            set={(ipinfo) => patch({ ipinfo })}
+          />
+          <Toggle
+            label="IPsum, CINS Army and Feodo Tracker"
             value={c.ipsum}
             set={(ipsum) => patch({ ipsum })}
           />
