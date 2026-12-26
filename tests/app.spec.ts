@@ -5,6 +5,9 @@ test("dashboard, keyboard navigation, query generation, downloads and clipboard 
 }) => {
   const outside: string[] = [],
     errors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
   page.on("pageerror", (e) => errors.push(e.message));
   page.on("request", (r) => {
     if (!r.url().startsWith(baseURL) && !r.url().startsWith("blob:"))
@@ -16,6 +19,11 @@ test("dashboard, keyboard navigation, query generation, downloads and clipboard 
       action === "copy" && !!window.getSelection()?.toString();
   });
   await page.goto("./");
+  const icon = await page
+    .locator('link[rel="icon"]')
+    .evaluate((node: HTMLLinkElement) => node.href);
+  expect(icon).toBe(baseURL + "soc-toolkit.svg");
+  expect((await page.request.get(icon)).status()).toBe(200);
   await page.screenshot({ path: "test-results/dashboard.png" });
   await page.keyboard.press("Tab");
   await expect(page.getByText("Skip to content")).toBeFocused();

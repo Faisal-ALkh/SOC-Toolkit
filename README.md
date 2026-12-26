@@ -1,5 +1,7 @@
 # SOC Toolkit
 
+[Open SOC Toolkit](https://faisal-alkh.github.io/SOC-Toolkit/) · [Deployment history](https://github.com/Faisal-ALkh/SOC-Toolkit/actions/workflows/pages.yml)
+
 A static React and TypeScript workbench for reviewing indicators, generating Splunk SPL and Kibana KQL, and decoding text. The browser handles extraction, query generation and decoding. No analyst account, SIEM connection, application server or provider key is required for these operations. The toolkit produces query text. Analysts decide where and when to execute it.
 
 ## Run locally
@@ -95,7 +97,7 @@ Alt+3 opens **Base64 Decoder**. Auto detection is heuristic. Override the operat
 
 ## Deployment
 
-The intended public repository is `Faisal-ALkh/SOC-Toolkit`. Publication requires repository access and a successful Pages deployment. The configuration alone does not verify publication.
+The public repository [Faisal-ALkh/SOC-Toolkit](https://github.com/Faisal-ALkh/SOC-Toolkit) publishes the validated production build through GitHub Actions. To reproduce the deployment, follow these steps.
 
 1. Place the project files at the root of that repository, including `.github/workflows/pages.yml` and `package-lock.json`. Exclude local dependencies, generated builds, test artifacts and credentials.
 2. Under **Settings → Pages → Build and deployment**, select **GitHub Actions**. Push the reviewed source to `main` or manually run the workflow on that branch. See [GitHub Pages hosting](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages) and [custom workflows](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
@@ -109,10 +111,12 @@ The intended public repository is `Faisal-ALkh/SOC-Toolkit`. Publication require
 - **Query changes.** `ioc.ts` classifies and deduplicates. `time.ts` resolves bounds. `query.ts` batches the selected rows and applies platform-specific output rules. `Sweep.tsx` handles review and `codec.ts` handles byte and text operations. Keep mapping and preference validation in `config.ts`.
 - **Validation scope.** Unit and browser tests use synthetic inputs. Generated strings must be checked against local field types and access rules in a separately authorized SIEM. Fixture results cannot establish actual provider data, licensing or live browser access.
 
-## Local verification report
+## Verification report
 
 TypeScript, ESLint and the production build passed on Windows with Node 24. All 33 unit tests and eight Playwright tests passed. Tests covered all requested batch sizes and slider positions, the Riyadh acceptance example, daylight-saving boundaries, keyboard navigation, a 375-pixel mobile viewport, clipboard fallback, CSV import, cancellation, storage and network behavior. A large-input regression initially timed out during automated text insertion. The revised browser test dispatches a synthetic paste event containing 10,000 domains and imports a separate TXT file with the same contents. For inputs over 50,000 characters, Sweep previews 5,000 characters and processes the entire input. No desktop clipboard contents were needed. npm audit reported zero known vulnerabilities among production dependencies at check time.
 
-Headless Microsoft Edge retrieved A, AAAA, TXT and MX answers through Google Public DNS and registration records from Verisign and Public Interest Registry for example.com and example.org on the local production preview. No real IPinfo token was used. IPinfo behavior, provider errors, conflicts, late responses and quota handling were tested with isolated fixtures. VirusTotal and AbuseIPDB report pages were not tested as authenticated services. No generated searches ran inside Splunk or Kibana. The mobile checks used an emulated viewport. Safari, Firefox, real mobile hardware, the GitHub-hosted workflow and the public Pages site remain unverified.
+Headless Microsoft Edge retrieved A, AAAA, TXT and MX answers through Google Public DNS and registration records from Verisign and Public Interest Registry for example.com and example.org on the local production preview. No real IPinfo token was used. IPinfo behavior, provider errors, conflicts, late responses and quota handling were tested with isolated fixtures. VirusTotal and AbuseIPDB report pages were not tested as authenticated services. No generated searches ran inside Splunk or Kibana. The mobile checks used an emulated viewport. Safari, Firefox and physical mobile devices remain unverified.
+
+The first [GitHub Actions build and deployment](https://github.com/Faisal-ALkh/SOC-Toolkit/actions/runs/51901154925) succeeded. All eight browser tests passed against the public site. Separate live checks confirmed direct refresh on all six routes, preference persistence and reset, IPv6 link destinations, CSV and JSON export, and Google Public DNS and registry RDAP responses for example.com, example.net and example.org. The first build used the browser’s default icon URL, which returned 404. The project now bundles the shield icon under the Pages base path.
 
 Review the third-party notices in public/THIRD-PARTY-NOTICES.txt when distributing the build. The static archive contains the contents of dist/ and expects to be served at /SOC-Toolkit/. The source archive includes the workflow and tests. Neither archive includes local dependency folders, access credentials or test artifacts.
