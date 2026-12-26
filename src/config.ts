@@ -44,6 +44,9 @@ export const defaults = {
   dns: true,
   rdap: true,
   lite: true,
+  geo: true,
+  database: true,
+  ipsum: true,
   index: "*",
   stamp: "@timestamp",
   threshold: 10000,
@@ -95,20 +98,49 @@ export const choices = {
   theme: ["Dark", "Light"],
   siem: ["Both", "Splunk", "Elastic"],
   zone: zones,
-  range: ranges.slice(0, 9).concat("Unrestricted"),
+  range: ranges.slice(0, 9),
   format: formats,
   layout: ["Formatted", "Compact"],
 };
 export function preferences(c: Config) {
-  const { theme, siem, zone, range, count, format, layout, dns, rdap, lite } =
-    c;
-  return { theme, siem, zone, range, count, format, layout, dns, rdap, lite };
+  const {
+    theme,
+    siem,
+    zone,
+    range,
+    count,
+    format,
+    layout,
+    dns,
+    rdap,
+    lite,
+    geo,
+    database,
+    ipsum,
+  } = c;
+  return {
+    theme,
+    siem,
+    zone,
+    range,
+    count,
+    format,
+    layout,
+    dns,
+    rdap,
+    lite,
+    geo,
+    database,
+    ipsum,
+  };
 }
 export function validate(s: string) {
   if (s.length > 4096) throw Error("Settings too large");
   const obj = JSON.parse(s);
   if (!obj || typeof obj !== "object" || Array.isArray(obj))
     throw Error("Invalid settings");
+  // Older preferences used this value to disable time filters. Sweeps now always start untimed.
+  if (obj.range === "Unrestricted") obj.range = defaults.range;
   for (const [k, v] of Object.entries(obj)) {
     const list = choices[k as keyof typeof choices];
     if (
@@ -116,7 +148,8 @@ export function validate(s: string) {
         ? list.includes(String(v)) && typeof v === "string"
         : k === "count"
           ? Number.isInteger(v) && Number(v) >= 1 && Number(v) <= 10
-          : ["dns", "rdap", "lite"].includes(k) && typeof v === "boolean")
+          : ["dns", "rdap", "lite", "geo", "database", "ipsum"].includes(k) &&
+            typeof v === "boolean")
     )
       throw Error("Invalid settings entry");
   }

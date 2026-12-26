@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowUpRight,
@@ -82,6 +82,11 @@ function load() {
   }
 }
 function App() {
+  const sidebar = useRef<HTMLElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [narrow, setNarrow] = useState(
+    () => matchMedia("(max-width: 800px)").matches,
+  );
   const [page, setPage] = useState(route),
     [small, collapse] = useState(false),
     [mobile, menu] = useState(false),
@@ -91,6 +96,42 @@ function App() {
     [keys, setKeys] = useState([0, 0, 0, 0, 0, 0]);
   const p = pages[page],
     light = c.theme === "Light";
+  function dismissMenu() {
+    menu(false);
+    requestAnimationFrame(() =>
+      trigger.current?.focus({ preventScroll: true }),
+    );
+  }
+  useEffect(() => {
+    const query = matchMedia("(max-width: 800px)");
+    function resize() {
+      setNarrow(query.matches);
+      menu(false);
+    }
+    query.addEventListener("change", resize);
+    return () => query.removeEventListener("change", resize);
+  }, []);
+  useEffect(() => {
+    if (!mobile) return;
+    sidebar.current?.querySelector<HTMLElement>("[aria-current]")?.focus();
+    function constrain(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        dismissMenu();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const all = sidebar.current?.querySelectorAll<HTMLElement>("a,button");
+      if (!all?.length) return;
+      const first = all[0],
+        last = all[all.length - 1];
+      if (document.activeElement === (e.shiftKey ? first : last)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    }
+    window.addEventListener("keydown", constrain);
+    return () => window.removeEventListener("keydown", constrain);
+  }, [mobile]);
   function patch(changes: Partial<Config>) {
     setC((prev) => ({ ...prev, ...changes }));
   }
@@ -121,17 +162,20 @@ function App() {
   }, [message]);
   useEffect(() => {
     function change() {
+      document
+        .querySelectorAll<HTMLDialogElement>("dialog[open]")
+        .forEach((d) => d.close());
       setPage(route());
       menu(false);
       window.scrollTo(0, 0);
       requestAnimationFrame(() => document.querySelector("h1")?.focus());
     }
     function key(e: KeyboardEvent) {
-      if (e.altKey && /^[1-3]$/.test(e.key)) {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && /^[1-3]$/.test(e.key)) {
         e.preventDefault();
         location.hash = pages[+e.key].id;
+        menu(false);
       }
-      if (e.key === "Escape") menu(false);
     }
     window.addEventListener("hashchange", change);
     window.addEventListener("keydown", key);
@@ -153,7 +197,11 @@ function App() {
         title={item.title}
         aria-label={item.title}
         aria-current={page === i ? "page" : undefined}
-        onClick={() => menu(false)}
+        onClick={() => {
+          menu(false);
+          if (i === page)
+            requestAnimationFrame(() => document.querySelector("h1")?.focus());
+        }}
       >
         <Icon />
         <span>{item.title}</span>
@@ -172,6 +220,7 @@ function App() {
     >
       <a
         className="skip"
+        inert={mobile}
         href="#content"
         onClick={(e) => {
           e.preventDefault();
@@ -181,17 +230,34 @@ function App() {
         Skip to content
       </a>
       {mobile && (
-        <button
-          className="shade"
-          aria-label="Close navigation"
-          onClick={() => menu(false)}
-        />
+        <div className="shade" aria-hidden="true" onClick={dismissMenu} />
       )}
-      <aside>
+      <aside
+        id="navigation"
+        aria-label="Workspace navigation"
+        ref={sidebar}
+        role={mobile ? "dialog" : undefined}
+        aria-modal={mobile || undefined}
+      >
+        {mobile && (
+          <button
+            className="drawer-close"
+            aria-label="Close navigation"
+            onClick={dismissMenu}
+          >
+            Close
+          </button>
+        )}
         <a
           href="#dashboard"
           className="brand"
-          onClick={() => menu(false)}
+          onClick={() => {
+            menu(false);
+            if (page === 0)
+              requestAnimationFrame(() =>
+                document.querySelector("h1")?.focus(),
+              );
+          }}
           aria-label="SOC Toolkit"
         >
           <ShieldCheck />
@@ -199,23 +265,24 @@ function App() {
             SOC <b>Toolkit</b>
           </span>
         </a>
-        <nav>
+        <nav aria-label="Tools">
           {nav(0)}
           <small>Tools</small>
           {[1, 2, 3].map(nav)}
         </nav>
-        <nav className="bottom">{[4, 5].map(nav)}</nav>
+        <nav aria-label="Workspace" className="bottom">
+          {[4, 5].map(nav)}
+        </nav>
       </aside>
-      <div className="workspace">
+      <div className="workspace" inert={mobile}>
         <header>
           <button
+            ref={trigger}
             title="Toggle sidebar"
             aria-label="Toggle sidebar"
-            onClick={() =>
-              matchMedia("(max-width: 800px)").matches
-                ? menu(!mobile)
-                : collapse(!small)
-            }
+            aria-controls="navigation"
+            aria-expanded={narrow ? mobile : !small}
+            onClick={() => (narrow ? menu(!mobile) : collapse(!small))}
           >
             <PanelLeft />
           </button>

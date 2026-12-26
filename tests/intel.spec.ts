@@ -215,6 +215,13 @@ test("IPinfo Lite uses a session token only on the supported endpoint, and Clear
     });
   });
   await page.goto("./#settings");
+  for (const label of [
+    "Google Public DNS",
+    "GeoJS location & ASN",
+    "DB-IP Lite ranges",
+    "IPsum blocklists",
+  ])
+    await page.getByLabel(label, { exact: true }).uncheck();
   await page.getByLabel("IPinfo Lite token").fill("fixture-session");
   await page.getByLabel("Splunk index", { exact: true }).fill("fixture_index");
   await button(page, "Save preferences").click();
@@ -237,4 +244,100 @@ test("IPinfo Lite uses a session token only on the supported endpoint, and Clear
   await expect(page.getByLabel("IPinfo Lite token")).toHaveValue("");
   expect(calls).toHaveLength(1);
   await checkStorage(page);
+});
+test("Keyless IP shows independent attribution, blocklist evidence, PTR and quota status", async ({
+  page,
+}) => {
+  const calls = await intercept(page, async (r, u) => {
+    if (u.hostname === "get.geojs.io")
+      return r.fulfill({
+        headers,
+        json: {
+          ip: "8.8.8.8",
+          country: "Test location",
+          country_code: "CA",
+          asn: 64599,
+          organization_name: "Fixture ASN",
+          city: "Example city",
+          accuracy: 25,
+        },
+      });
+    if (u.hostname === "dns.google")
+      return r.fulfill({
+        headers,
+        json: {
+          Status: 0,
+          Answer: [{ type: 12, data: "fixture.example.org." }],
+        },
+      });
+    if (u.hostname === "raw.githubusercontent.com")
+      return r.fulfill({
+        headers,
+        body:
+          "# IPsum Threat Intelligence Feed\n# Last update: " +
+          new Date().toUTCString() +
+          "\n8.8.8.8\t2\n",
+      });
+    return r.abort();
+  });
+  await page.goto("./#intelligence");
+  await field(page).fill("8.8.8.8");
+  expect(calls).toHaveLength(0);
+  await button(page, "Analyze").click();
+  await expect(card(page, "GeoJS")).toContainText("Fixture ASN");
+  await expect(card(page, "IPsum")).toContainText(
+    "Listed by 2 contributing blocklists",
+  );
+  await expect(card(page, "Reverse DNS")).toContainText("fixture.example.org");
+  await expect(card(page, "DB-IP Lite")).toContainText(/AS\d+/, {
+    timeout: 30000,
+  });
+  await expect(
+    page.getByText(/Sources disagree on country/).first(),
+  ).toBeVisible();
+  expect(calls).toHaveLength(3);
+  expect(
+    calls.find((u) => u.hostname === "raw.githubusercontent.com")?.href,
+  ).not.toContain("8.8.8.8");
+  await checkStorage(page);
+});
+test("Existing provider reports render locally with no lookups and no active content", async ({
+  page,
+}) => {
+  const calls = await intercept(page);
+  await page.goto("./#intelligence");
+  await analyze(
+    page,
+    JSON.stringify({
+      data: {
+        type: "file",
+        id: "ab21".repeat(16),
+        attributes: {
+          size: 123,
+          names: ["example.bin"],
+          signature_info: { verified: "signed" },
+          last_analysis_stats: { malicious: 2, undetected: 17, timeout: 1 },
+        },
+      },
+    }),
+  );
+  await expect(
+    page.getByText("2 malicious / 20 total engine results"),
+  ).toBeVisible();
+  await expect(
+    page.getByText("Present but unverified", { exact: true }).first(),
+  ).toBeVisible();
+  await analyze(
+    page,
+    JSON.stringify({
+      data: {
+        ipAddress: "8.8.8.8",
+        abuseConfidenceScore: 23,
+        reports: [{ comment: "<img src=https://invalid.example/>" }],
+      },
+    }),
+  );
+  await expect(page.locator("progress")).toHaveAttribute("value", "23");
+  await expect(page.locator("img")).toHaveCount(0);
+  expect(calls).toEqual([]);
 });

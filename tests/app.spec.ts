@@ -126,6 +126,7 @@ test("quoted file, custom Riyadh time, keyboard table order and batch conflict",
     page.getByRole("button", { name, exact: true });
   await button("Extract IOCs").click();
   await expect(page.getByText("2 selected")).toBeVisible();
+  await page.getByLabel("Add time range").check();
   await page.getByLabel("Time range", { exact: true }).selectOption("Custom");
   await page.getByLabel("Start", { exact: true }).fill("2026-12-15T00:00");
   await page.getByLabel("End", { exact: true }).fill("2026-12-18T00:00");
@@ -168,6 +169,7 @@ test("ten thousand candidates in worker with all ten batches and a common time r
   await expect(page.getByText(/Extraction uses all input/)).toBeVisible();
   await page.getByRole("button", { name: "Extract IOCs" }).click();
   await expect(page.getByText("10000 selected")).toBeVisible();
+  await page.getByLabel("Add time range").check();
   await page.getByLabel("Batches", { exact: true }).fill("10");
   await page.getByRole("button", { name: "Generate queries" }).click();
   await expect(page.locator("article")).toHaveCount(20, { timeout: 15000 });
@@ -184,4 +186,56 @@ test("ten thousand candidates in worker with all ten batches and a common time r
   });
   await page.getByRole("button", { name: "Extract IOCs" }).click();
   await expect(page.getByText("10000 selected")).toBeVisible();
+});
+test("time is opt-in for both platforms, even with a saved preferred preset", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem("soc.preferences", JSON.stringify({ range: "6h" })),
+  );
+  await page.goto("./#sweep");
+  const timed = page.getByLabel("Add time range", { exact: true });
+  const preset = page.getByLabel("Time range", { exact: true });
+  const generate = page.getByRole("button", {
+    name: "Generate queries",
+    exact: true,
+  });
+  const output = page.locator("article pre.expanded");
+  const verifyUntimed = async () => {
+    await expect(timed).not.toBeChecked();
+    await expect(preset).toHaveCount(0);
+    await expect(page.getByLabel("Timestamp field")).toHaveCount(0);
+    await generate.click();
+    await expect(output).toHaveCount(2);
+    for (const text of await output.allTextContents())
+      expect(text).not.toMatch(/earliest=|latest=|@timestamp/);
+    await expect(
+      page.getByText("Set the time in Kibana Discover."),
+    ).toBeVisible();
+  };
+  await page.getByLabel("Indicators", { exact: true }).fill("example.org");
+  await page.getByRole("button", { name: "Extract IOCs" }).click();
+  await expect(page.getByText("1 selected")).toBeVisible();
+  await verifyUntimed();
+  await timed.check();
+  await expect(output).toHaveCount(0);
+  await expect(preset).toHaveValue("6h");
+  await generate.click();
+  await expect(output.first()).toContainText(/earliest=\d+ latest=\d+/);
+  await expect(output.last()).toContainText("@timestamp >=");
+  await preset.selectOption("Custom");
+  await page.getByLabel("Start", { exact: true }).fill("2026-11-01T01:15");
+  await page.getByLabel("End", { exact: true }).fill("2026-11-01T02:15");
+  await expect(page.getByLabel("Repeated start")).toHaveCount(0);
+  await page
+    .getByLabel("Time zone", { exact: true })
+    .selectOption("America/New_York");
+  await expect(page.getByLabel("Repeated start")).toBeVisible();
+  await expect(generate).toBeDisabled();
+  await page.getByLabel("Repeated start").selectOption("earlier");
+  await expect(generate).toBeEnabled();
+  await timed.uncheck();
+  await verifyUntimed();
+  await page.getByRole("button", { name: "Reset", exact: true }).click();
+  await expect(timed).not.toBeChecked();
 });

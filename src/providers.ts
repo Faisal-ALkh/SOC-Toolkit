@@ -1,3 +1,5 @@
+import { geoInfo, reverseName, feedUrl, feedResult } from "./ipEvidence";
+import { network } from "./network";
 import { parse } from "tldts";
 import { classify, type Row } from "./ioc";
 import type { Config } from "./config";
@@ -62,7 +64,7 @@ export function inspect(row: Row) {
   if (/^(SHA|MD5)/.test(row.type)) data["Digital signature"] = "Unknown";
   return data;
 }
-async function read(url: string, signal: AbortSignal, token = "") {
+async function readText(url: string, signal: AbortSignal, token = "") {
   const r = await fetch(url, {
     signal,
     credentials: "omit",
@@ -81,7 +83,7 @@ async function read(url: string, signal: AbortSignal, token = "") {
             ? "No report"
             : "Unavailable",
     );
-  if (!r.body) return {};
+  if (!r.body) return "";
   const reader = r.body.getReader(),
     decoder = new TextDecoder();
   let s = "";
@@ -89,12 +91,16 @@ async function read(url: string, signal: AbortSignal, token = "") {
     const { value, done } = await reader.read();
     if (done) break;
     s += decoder.decode(value, { stream: true });
-    if (s.length > 1000000) {
+    if (s.length > (url === feedUrl ? 16000000 : 1000000)) {
       await reader.cancel();
       throw Error("Unavailable");
     }
   }
-  return JSON.parse(s + decoder.decode());
+  return s + decoder.decode();
+}
+async function read(url: string, signal: AbortSignal, token = "") {
+  const text = await readText(url, signal, token);
+  return text ? JSON.parse(text) : {};
 }
 export function ipinfo(d: any) {
   const out: Evidence = {};
@@ -167,6 +173,39 @@ export function registration(d: any) {
     out.DNSSEC = String(d.secureDNS.delegationSigned);
   return out;
 }
+export function eligible(row: Row) {
+  const host = row.host ? classify(row.host) : row;
+  if (
+    row.type === "Invalid" ||
+    row.type === "Email" ||
+    host.scope !== "Public" ||
+    host.issue === "Possible filename"
+  )
+    return false;
+  if (row.type === "URL" && sensitive(row.value) && host.type !== "Domain")
+    return false;
+  if (host.type.startsWith("IP")) return true;
+  const v = host.value;
+  if (
+    (v.match(/(?:\d{1,3}\.){3}\d{1,3}/g) || []).some(
+      (a) => classify(a).scope !== "Public",
+    )
+  )
+    return false;
+  return (
+    host.type === "Domain" &&
+    !v
+      .split(".")
+      .some(
+        (label) =>
+          /^(?:internal|intranet|private|localhost|corp|local|lan|vpn-internal)(?:-|$)|password|apikey|secret|access-token|sessionid|^(?:token|session|key|auth|bearer|api-key|jwt|pass|credential)(?:-|$)/i.test(
+            label,
+          ) ||
+          label.length >= 32 ||
+          (label.length >= 18 && /\d/.test(label) && /[a-z]/i.test(label)),
+      )
+  );
+}
 export function plan(row: Row, c: Config, token: string, full = false) {
   const plans: Plan[] = [];
   if (["Email", "Invalid"].includes(row.type)) return plans;
@@ -175,36 +214,25 @@ export function plan(row: Row, c: Config, token: string, full = false) {
   const report = (
     name: string,
     link?: string,
-    status = "Report link only · inline unavailable",
+    status = "Open provider report",
   ) => plans.push({ name, link, status });
   if (row.type === "SHA-512") {
     report("VirusTotal", undefined, "Unsupported SHA-512");
     return plans;
   }
   if (/^(SHA|MD5)/.test(row.type)) {
-    report("VirusTotal · file", vt + "file/" + v);
+    report("VirusTotal · file", vt + "file/" + v, "Open file report");
+    report(
+      "CIRCL hashlookup",
+      "https://hashlookup.circl.lu/lookup/" +
+        row.type.replace("-", "").toLowerCase() +
+        "/" +
+        v,
+      "Known-file metadata · open JSON",
+    );
     return plans;
   }
-  if (
-    host.type === "Domain" &&
-    /(^|\.)(?:[a-z\d_-]*(?:password|apikey|secret|access-token|sessionid)[a-z\d_-]*)(\.|$)/i.test(
-      v,
-    )
-  ) {
-    report("External reports", undefined, "Ineligible name");
-    return plans;
-  }
-  if (
-    (v.match(/(?:\d{1,3}\.){3}\d{1,3}/g) || []).some(
-      (a) => classify(a).scope !== "Public",
-    ) ||
-    host.scope !== "Public" ||
-    host.type === "Email" ||
-    host.issue === "Possible filename" ||
-    /(^|\.)(?:internal|intranet|private|localhost|corp|local|lan|secret|token|vpn-internal)(\.|$)|[a-z\d_-]{32}/i.test(
-      v,
-    )
-  ) {
+  if (!eligible(row)) {
     report("External reports", undefined, "Ineligible address or name");
     return plans;
   }
@@ -235,7 +263,53 @@ export function plan(row: Row, c: Config, token: string, full = false) {
               )
           : undefined,
     });
-    report("AbuseIPDB", "https://www.abuseipdb.com/check/" + v);
+    report(
+      "AbuseIPDB",
+      "https://www.abuseipdb.com/check/" + v,
+      "Open abuse report",
+    );
+    if (c.geo) {
+      const url = "https://get.geojs.io/v1/ip/geo/" + v + ".json";
+      plans.push({
+        name: "GeoJS",
+        link: url,
+        status: "Loading",
+        get: async (signal) => geoInfo(await read(url, signal), v),
+      });
+    }
+    if (c.database)
+      plans.push({
+        name: "DB-IP Lite",
+        link: "https://db-ip.com/",
+        status: "Loading",
+        get: (signal) => network(v, signal),
+      });
+    if (c.ipsum && host.type === "IPv4")
+      plans.push({
+        name: "IPsum",
+        link: "https://github.com/stamparm/ipsum",
+        status: "Loading",
+        get: async (signal) => feedResult(await readText(feedUrl, signal), v),
+      });
+    if (c.dns) {
+      const url =
+        "https://dns.google/resolve?name=" + reverseName(v) + "&type=PTR";
+      plans.push({
+        name: "Reverse DNS",
+        link: url,
+        status: "Loading",
+        get: async (signal) => {
+          const d = await read(url, signal);
+          if (![0, 3].includes(d.Status)) throw Error("Unavailable");
+          const names = (d.Answer || [])
+            .filter((x: any) => x.type === 12 && typeof x.data === "string")
+            .map((x: any) => x.data.replace(/\.$/, ""));
+          const evidence: Evidence = {};
+          if (names.length) evidence.hostname = names.join(", ");
+          return evidence;
+        },
+      });
+    }
   } else if (host.type === "Domain") {
     const d = parse(v),
       apex = d.domain!;
@@ -296,7 +370,9 @@ export async function lookup(
   controller: AbortController,
 ): Promise<Card> {
   const { name, link } = p;
-  const timeout = AbortSignal.timeout(10000);
+  const timeout = AbortSignal.timeout(
+    ["DB-IP Lite", "IPsum"].includes(name) ? 30000 : 10000,
+  );
   try {
     const data = await p.get!(AbortSignal.any([controller.signal, timeout]));
     return {
@@ -304,7 +380,9 @@ export async function lookup(
       link,
       data,
       time: new Date().toISOString(),
-      status: Object.keys(data).length ? "Retrieved" : "No records",
+      status:
+        data["List check"] ||
+        (Object.keys(data).length ? "Retrieved" : "No records"),
     };
   } catch (e) {
     const msg = (e as Error).message;
@@ -321,39 +399,80 @@ export async function lookup(
   }
 }
 export function summary(row: Row, cards: Card[]) {
-  const countries = cards.flatMap((x) =>
-    x.data?.country ? [x.data.country] : [],
-  );
-  return [
-    defang(row.value) + " · " + row.type + " " + row.scope,
-    ...cards.map(
+  const supplied = cards.find((x) => x.name.includes("supplied report"));
+  const lines = [
+    (row.type === "URL" ? defang(row.value) : row.value) +
+      " · " +
+      row.type +
+      (row.scope ? " · " + row.scope : ""),
+  ];
+  const results = cards.filter((x) => x.data && Object.keys(x.data).length);
+  const fields = [
+    "city",
+    "region",
+    "country",
+    "asn",
+    "as name",
+    "range",
+    "hostname",
+    "registrar",
+    "registration",
+    "A",
+    "AAAA",
+    "List check",
+    "Feed updated",
+    "Freshness",
+  ];
+  for (const card of results) {
+    const facts = Object.entries(card.data!).filter(
+      ([key]) => fields.includes(key) || card === supplied,
+    );
+    if (facts.length)
+      lines.push(
+        card.name +
+          " — " +
+          facts.map(([k, v]) => k + " " + String(v).slice(0, 120)).join(" · "),
+      );
+  }
+  if (supplied) lines.push(supplied.status);
+  for (const k of ["country", "city", "region", "asn"]) {
+    const unique = new Set(
+      results
+        .map((x) =>
+          k === "country"
+            ? x.data!["country code"] || x.data!.country
+            : x.data![k],
+        )
+        .filter(Boolean)
+        .map((x) => x.toLowerCase()),
+    );
+    if (unique.size > 1)
+      lines.push(
+        "Sources disagree on " + k + ". Review each source separately.",
+      );
+  }
+  if (cards.some((x) => x.status === "Loading"))
+    lines.push("Checking available records…");
+  else if (
+    !results.length &&
+    cards.some(
       (x) =>
-        x.name +
-        " — " +
-        x.status +
-        " " +
-        Object.entries(x.data || {})
-          .filter(([key]) =>
-            [
-              "country",
-              "asn",
-              "as name",
-              "registrar",
-              "registration",
-              "A",
-              "AAAA",
-            ].includes(key),
-          )
-          .map(([k, v]) => k + " " + v.slice(0, 90))
-          .join(", "),
-    ),
-    new Set(countries).size > 1
-      ? "Sources disagree on country. Location uncertain."
-      : "",
-    "Reputation unknown.",
-  ]
-    .filter(Boolean)
-    .join("\n");
+        x.status === "Ineligible address or name" ||
+        x.status === "Ineligible name",
+    )
+  )
+    lines.push("External lookup skipped for this address or name.");
+  else if (!supplied && !cards.some((x) => x.data?.["List check"]))
+    lines.push(
+      cards.some((x) => x.name === "IPsum")
+        ? "Blocklist evidence unavailable."
+        : "No inline reputation verdict. See available sources below.",
+    );
+  if (cards.some((x) => x.data?.["List check"]))
+    lines.push("A blocklist check alone cannot establish safety.");
+  if (results.some((x) => x.name === "DB-IP Lite"))
+    lines.push("IP Geolocation by DB-IP · https://db-ip.com/");
+  return lines.join("\n");
 }
 export function csv(rows: string[][]) {
   return rows

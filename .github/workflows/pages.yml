@@ -25,6 +25,8 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm test
+      - name: Prepare local DB-IP Lite ranges
+        run: npm run network-data
       - name: Type-check and build
         run: npm run build
       - name: Check project asset paths

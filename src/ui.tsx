@@ -10,7 +10,13 @@ export function useJob() {
     setBusy(false);
     err("");
   }
-  useEffect(() => () => worker.current?.terminate(), []);
+  useEffect(
+    () => () => {
+      worker.current?.terminate();
+      worker.current = null;
+    },
+    [],
+  );
   function run<T>(data: unknown, done: (x: T) => void) {
     stop();
     setBusy(true);
@@ -26,6 +32,7 @@ export function useJob() {
     };
     w.onerror = (e) => {
       e.preventDefault();
+      if (w !== worker.current) return;
       stop();
       err("Operation failed. Check input size and format.");
     };
@@ -158,7 +165,10 @@ export function Clip({
       const a = document.createElement("textarea"),
         prev = document.activeElement as HTMLElement;
       a.value = data;
-      document.body.append(a);
+      // A modal makes everything outside it inert, including clipboard helpers.
+      (prev?.closest("dialog[open]") ?? document.body).append(a);
+      a.style.position = "fixed";
+      a.style.opacity = "0";
       a.select();
       let ok = false;
       try {
@@ -167,7 +177,7 @@ export function Clip({
         ok = false;
       } finally {
         a.remove();
-        prev?.focus();
+        prev?.focus({ preventScroll: true });
       }
       if (!ok) return setMsg("Copy failed");
     }
@@ -192,15 +202,20 @@ export function Code({
   wrap?: boolean;
   limit?: number;
 }) {
-  const preview = text.slice(0, limit).split("\n").slice(0, 1200);
+  const split = text.slice(0, limit).split("\n", 1201);
+  const preview = split.slice(0, 1200);
   return (
-    <pre className={wrap ? "wrap" : ""}>
+    <pre tabIndex={0} className={wrap ? "wrap" : ""}>
       {preview.map((line, i) => (
         <div key={i}>
-          {lines && <small>{i + 1} </small>}
+          {lines && (
+            <small className="line-no" aria-hidden="true">
+              {i + 1}{" "}
+            </small>
+          )}
           {line
             .split(
-              /("[^"]*"|\setBusy(?:OR|AND|index|earliest|latest|sort|table|function|return|if|else)\setBusy)/g,
+              /("(?:[^"\\]|\\.)*"|\b(?:OR|AND|NOT|index|earliest|latest|sort|table|function|return|if|else|while|foreach|param|try|catch|throw|switch|Write-Output|Write-Host)\b)/gi,
             )
             .map((x, j) =>
               j % 2 ? (
@@ -217,7 +232,7 @@ export function Code({
           {"\n"}
         </div>
       ))}
-      {text.length > limit || preview.length >= 1200
+      {text.length > limit || split.length > 1200
         ? "… Preview limited. Copy or download for full output."
         : ""}
     </pre>

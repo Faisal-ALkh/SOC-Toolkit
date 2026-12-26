@@ -46,11 +46,15 @@ export function Decoder({ c, send, reset }: Props) {
   const job = useJob();
   const f = format || c.format;
   const encoding = f.startsWith("Encode");
+  const plain = f === "Plain text";
+  const binary = !plain && !encoding && charset === "Binary";
+  const action = encoding ? "Encode" : plain ? "Clean text" : "Decode";
   const raw = result?.text ?? "";
   const cleaned = useMemo(() => cleanView(raw, flags), [raw, flags]);
   const shown = useMemo(() => {
     if (!result) return "";
-    if (view === "Hex bytes") return hex(result.bytes);
+    if (view === "Hex bytes")
+      return result.step.endsWith("Binary hex") ? raw : hex(result.bytes);
     if (view === "Readable strings")
       return (cleaned.match(/[^\p{Cc}\p{Cf}\p{Cs}\uFFFD]{4,}/gu) || []).join(
         "\n",
@@ -73,7 +77,7 @@ export function Decoder({ c, send, reset }: Props) {
       { job: "decode", input, f, e: charset, depth: Number(depth) },
       (r) => {
         setResult(r);
-        setView("Cleaned");
+        setView(r.step.endsWith("Binary hex") ? "Hex bytes" : "Cleaned");
         record(r.history.join(" / "));
       },
     );
@@ -97,8 +101,8 @@ export function Decoder({ c, send, reset }: Props) {
     setIocs(undefined);
     setFlags([]);
     setView("Decoded");
-    setFormat(encoding ? f.slice(7) : "Auto");
-    setCharset("Auto");
+    setFormat(encoding ? f.slice(7) : view === "Hex bytes" ? "Hex" : "Auto");
+    if (!encoding) setCharset("Auto");
     record("Swapped input and output");
   }
   const output = (
@@ -133,23 +137,26 @@ export function Decoder({ c, send, reset }: Props) {
         <div className="row">
           <Select
             label="Format"
-            list={formats}
+            list={[...formats, "Plain text"]}
             value={f}
             set={(v) => {
               invalidate();
+              if (charset === "Binary") setCharset("Auto");
               setFormat(v);
             }}
           />
-          <Select
-            label="Character encoding"
-            list={encodings}
-            value={charset}
-            set={(v) => {
-              invalidate();
-              setCharset(v);
-            }}
-          />
-          {!encoding && (
+          {!plain && (
+            <Select
+              label="Character encoding"
+              list={encoding ? encodings : [...encodings, "Binary"]}
+              value={charset}
+              set={(v) => {
+                invalidate();
+                setCharset(v);
+              }}
+            />
+          )}
+          {!encoding && !plain && !binary && (
             <Select
               label="Max layers"
               list={["1", "2", "3", "4", "5"]}
@@ -166,7 +173,7 @@ export function Decoder({ c, send, reset }: Props) {
             disabled={!input || job.busy}
           >
             <Play />
-            {encoding ? "Encode" : "Decode"}
+            {action}
           </button>
           <button
             title="Use the visible output as input"
@@ -186,8 +193,11 @@ export function Decoder({ c, send, reset }: Props) {
           </button>
         </div>
         <p>
-          Auto recognizes PowerShell -enc and -EncodedCommand as UTF-16LE.
-          Choose a format to override ambiguous hex or Base64.
+          {plain
+            ? "Apply cleanup directly to the original text."
+            : binary
+              ? "Binary displays the original bytes as hex. PowerShell arguments always use UTF-16LE."
+              : "Auto recognizes PowerShell -enc and -EncodedCommand as UTF-16LE. Choose a format to override ambiguous hex or Base64."}
         </p>
         {job.busy && <p role="status">Processing…</p>}
         {job.error && <p role="alert">{job.error}</p>}
@@ -219,7 +229,11 @@ export function Decoder({ c, send, reset }: Props) {
         <section className="min-w-0">
           <div className="row">
             <h2>Output</h2>
-            <Select label="View" value={view} list={views} set={setView} />
+            {result?.step.endsWith("Binary hex") ? (
+              <strong>Hex bytes</strong>
+            ) : (
+              <Select label="View" value={view} list={views} set={setView} />
+            )}
             <button
               title="Expand output"
               aria-label="Full screen"
@@ -234,14 +248,14 @@ export function Decoder({ c, send, reset }: Props) {
           </div>
           {result ? (
             <>
-              <p>
+              <p role="status">
                 {result.history.join(" / ")} ·{" "}
                 {result.bytes.length.toLocaleString()} bytes
               </p>
               {output}
             </>
           ) : (
-            <p>Run {encoding ? "Encode" : "Decode"} to view the result.</p>
+            <p>Run {action} to view the result.</p>
           )}
           <div className="row">
             <Toggle label="Line numbers" value={lines} set={setLines} />
@@ -273,7 +287,10 @@ export function Decoder({ c, send, reset }: Props) {
       </div>
       <section>
         <h2>Text cleanup</h2>
-        <div className="row">
+        <fieldset
+          className="row"
+          disabled={result?.step.endsWith("Binary hex")}
+        >
           {filters.map((label) => (
             <Toggle
               key={label}
@@ -282,7 +299,7 @@ export function Decoder({ c, send, reset }: Props) {
               set={(x) => changeFilter(label, x)}
             />
           ))}
-        </div>
+        </fieldset>
         <p>
           Remove NUL affects actual U+0000 characters only. Literal{" "}
           <code>{"\\x00"}</code> stays intact. Hex shows the final layer’s bytes
@@ -290,7 +307,9 @@ export function Decoder({ c, send, reset }: Props) {
         </p>
         <div className="row">
           <button
-            disabled={!cleaned || job.busy}
+            disabled={
+              !cleaned || job.busy || result?.step.endsWith("Binary hex")
+            }
             title="Extract indicators from cleaned text"
             onClick={() =>
               job.run<Row[]>({ input: cleaned, mixed: true }, (rows) => {

@@ -407,14 +407,17 @@ test("IPv6 report links and Lite data keep provider attribution and uncertainty"
   const ip = classify(v),
     p = plan(ip, defaults, "");
   assert.deepEqual(
-    p.map((x) => x.link),
+    p.slice(0, 3).map((x) => x.link),
     [
       "https://www.virustotal.com/gui/ip-address/" + v,
       "https://ipinfo.io/" + v,
       "https://www.abuseipdb.com/check/" + v,
     ],
   );
-  assert.ok(!p.some((x) => x.get));
+  assert.deepEqual(
+    p.filter((x) => x.get).map((x) => x.name),
+    ["GeoJS", "DB-IP Lite", "Reverse DNS"],
+  );
   const data = ipinfo({
     country: "United States",
     country_code: "US",
@@ -587,7 +590,15 @@ test("Missing mappings can only be bypassed by a compatible general search", () 
   }
 });
 test("A disabled source never schedules a request, public input requires explicit lookup", () => {
-  const c = { ...defaults, lite: false, dns: false, rdap: false };
+  const c = {
+    ...defaults,
+    lite: false,
+    dns: false,
+    rdap: false,
+    geo: false,
+    database: false,
+    ipsum: false,
+  };
   for (const value of [
     "8.8.8.8",
     "www.example.org",

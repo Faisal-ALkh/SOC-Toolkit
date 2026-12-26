@@ -11,6 +11,14 @@ export type Row = {
   off?: boolean;
 };
 export function classify(original: string, line = 1): Row {
+  if (original.length > 8192)
+    return {
+      type: "Invalid",
+      value: original,
+      scope: "",
+      issue: "Exceeds 8,192 characters",
+      origins: [{ original, line }],
+    };
   const fix = (x: string) =>
     x.replace(/\[:\]/g, ":").replace(/\[\.\]|\(\.\)/g, ".");
   const urlMatch = original.match(
@@ -75,6 +83,15 @@ export function classify(original: string, line = 1): Row {
       )
         return bad("Invalid URL");
       const h = url.hostname.replace(/^\[|\]$/g, "");
+      const authority = parts[2].slice(parts[2].lastIndexOf("@") + 1);
+      if (authority.endsWith(":")) return bad("Empty URL port");
+      // URL() accepts short, octal and hexadecimal numeric hosts. Do not
+      // silently turn these into a different search or provider request.
+      if (
+        ip.IPv4.isValidFourPartDecimal(h) &&
+        authority.replace(/:\d+$/, "") !== h
+      )
+        return bad("Nonstandard IPv4 URL host");
       const host = /^[a-z][a-z0-9-]{0,62}$/i.test(h)
         ? out("Domain", h, "Internal")
         : classify(h, line);
@@ -112,7 +129,7 @@ export function classify(original: string, line = 1): Row {
         new Set(value.toLowerCase()).size < 3 ? "Low variation hash" : "",
       );
   }
-  if (/^[\w.+%-]+@[^@]+$/.test(value)) {
+  if (/^[\w.!#$%&'*+/=?^{}\x60|~-]+@[^@]+$/.test(value)) {
     const [user, h] = value.split("@"),
       host = classify(h, line);
     if (
@@ -186,32 +203,75 @@ export function extract(text: string, mixed = false, format = "") {
     rows.push(classify(s.trim(), line));
   }
   function scan(s: string, line: number) {
+    // Protect URLs, including key:value pairs in logs, before tokenizing.
+    // A single quote belongs to a URL unless it wraps the entire value.
     for (const m of s.matchAll(
-      /(?:https?|hxxps?)(?::|\[:\])\/\/[^\s"<>]+|[^\s,;="'<>{}()]+(?:\(\.\)[^\s,;="'<>{}()]*)*/gi,
+      /(?:[\w.-]+:)?(?:https?|hxxps?)(?::|\[:\])\/\/(?:[^\s"'<>/?#@]*@)?[^\s"<>/?#,;]+(?:[/?#][^\s"<>]*)?|[\w.!#$%&'*+/?^{}\x60|~-]{1,64}@[^\s,;="'<>{}()]+(?:\(\.\)[^\s,;="'<>{}()]*)*|[^\s,;="'<>{}()]+(?:\(\.\)[^\s,;="'<>{}()]*)*/gi,
     )) {
       let t = m[0];
+      if (t.startsWith("'") && s[m.index + t.length] === "'") t = t.slice(1);
+      if (mixed)
+        t = t.replace(/^[\w.-]+:(?=h(?:tt|xx)ps?(?::|\[:\])\/\/)/i, "");
+      if (/^h(?:tt|xx)ps?(?::|\[:\])\/\//i.test(t)) {
+        if (s[m.index - 1] === "'" && t.endsWith("'")) t = t.slice(0, -1);
+        if (mixed && s[m.index - 1] === "(" && t.endsWith(")"))
+          t = t.slice(0, -1);
+        add(t, line);
+        continue;
+      }
       if (mixed) {
-        if (!/^(?:https?|hxxps?)(?::|\[:\])\/\//i.test(t))
-          t = t.replace(/^[a-z_]+:(?=[\w.]+[.])/i, "").replace(/\.$/, "");
+        if (!ip.IPv6.isValid(t)) t = t.replace(/^[a-z_][\w-]*:(?=\S)/i, "");
+        if (
+          /^\[?(?:\d{4}-\d{2}-\d{2}T)?\d\d?:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?\]?$/i.test(
+            t,
+          )
+        )
+          continue;
+        const namedPort = t.match(/^([\w.-]+\.[a-z\d-]+):(\d+)$/i);
+        if (
+          namedPort &&
+          Number(namedPort[2]) <= 65535 &&
+          classify(namedPort[1]).type === "Domain"
+        ) {
+          const host = classify(namedPort[1], line);
+          host.origins[0].original = t;
+          if (rows.length >= 50000)
+            throw Error("Limit of 50,000 candidates exceeded");
+          rows.push(host);
+          continue;
+        }
+        t = t.replace(/\.$/, "");
         if (!/[.:@]|^[a-z\d]{28,132}$/i.test(t)) continue;
       }
       add(t, line);
     }
   }
+  text = text.replace(/^\uFEFF/, "");
   if (format === "json" || /^\s*(?:\{|\[\s*["{])/.test(text)) {
     try {
       JSON.parse(text);
     } catch {
-      throw Error("Malformed JSON");
+      // A common log format is one JSON record per physical line.
+      if (format === "json" || !mixed) throw Error("Malformed JSON");
+      try {
+        for (const line of text.split(/\r\n?|\n/))
+          if (line.trim()) JSON.parse(line);
+      } catch {
+        text.split(/\r\n?|\n/).forEach((s, i) => scan(s, i + 1));
+        return merge(rows);
+      }
     }
     let line = 1,
       last = 0;
     for (const m of text.matchAll(/"(?:[^"\\]|\\.)*"\s*(:?)/g)) {
-      line += text.slice(last, m.index).split("\n").length - 1;
+      line += text.slice(last, m.index).split(/\r\n?|\n/).length - 1;
       last = m.index;
       if (!m[1]) scan(JSON.parse(m[0]), line);
     }
-  } else if (format === "csv" || /(?:^|,)"[^"]*"(?:[, \r\n]|$)/m.test(text)) {
+  } else if (
+    format === "csv" ||
+    /(?:^|,)"(?:[^"]|"")*"(?:[,\r\n]|$)/m.test(text)
+  ) {
     let line = 1,
       offset = 0;
     Papa.parse<string[]>(text, {
@@ -219,14 +279,18 @@ export function extract(text: string, mixed = false, format = "") {
       step: (r) => {
         if (r.errors.length) throw Error("Malformed CSV");
         const raw = text.slice(offset, r.meta.cursor);
+        let fieldLine = line;
         for (const item of r.data) {
-          if (mixed && !/[;,]/.test(item)) scan(item, line);
-          else add(item, line);
+          const lines = item.split(/\r\n?|\n/);
+          if (mixed && !/[;,]/.test(item))
+            lines.forEach((s, i) => scan(s, fieldLine + i));
+          else add(item, fieldLine);
+          fieldLine += lines.length - 1;
         }
-        line += raw.split("\n").length - 1;
+        line += raw.split(/\r\n?|\n/).length - 1;
         offset = r.meta.cursor;
       },
     });
-  } else text.split(/\r?\n/).forEach((s, i) => scan(s, i + 1));
+  } else text.split(/\r\n?|\n/).forEach((s, i) => scan(s, i + 1));
   return merge(rows);
 }

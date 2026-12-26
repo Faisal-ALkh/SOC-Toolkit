@@ -27,6 +27,13 @@ function base(b: Uint8Array) {
   return btoa(s);
 }
 function one(input: string, f: string, e: string) {
+  if (f === "Plain text") {
+    return {
+      bytes: new TextEncoder().encode(input),
+      text: input,
+      step: "Plain text · UTF-8",
+    };
+  }
   if (f.startsWith("Encode")) {
     const bytes = encode(input, e),
       b = base(bytes);
@@ -41,10 +48,12 @@ function one(input: string, f: string, e: string) {
       step: f,
     };
   }
-  const ps = input.match(
-    /(?:^|\s)-(?:enc|encodedcommand)\s+["']?([a-z\d+/=]+)(?=["'\s]|$)/i,
-  );
-  let s = (ps?.[1] || input).replace(/\s/g, "");
+  const ps =
+    (f === "Auto" || f === "Base64") &&
+    input.match(
+      /(?:^|\s)-(?:enc|encodedcommand)\s+(?:"([a-z\d+/=\s]+)"|'([a-z\d+/=\s]+)'|([a-z\d+/=]+))(?=[\s;|)]|$)/i,
+    );
+  let s = (ps ? ps[1] || ps[2] || ps[3] : input).replace(/\s/g, "");
   if (ps) {
     e = "UTF-16LE";
     f = "Base64";
@@ -87,8 +96,11 @@ function one(input: string, f: string, e: string) {
     )
       throw Error("Invalid Base64");
     bytes = Uint8Array.from(atob(s), (x) => x.charCodeAt(0));
-    if (base(bytes).replace(/=+$/, "") !== s.replace(/=+$/, ""))
+    if (base(bytes).replace(/={1,2}$/, "") !== s.replace(/={1,2}$/, ""))
       throw Error("Invalid Base64 padding");
+  }
+  if (e === "Binary") {
+    return { bytes, text: hex(bytes), step: f + " → Binary hex" };
   }
   if (e === "Auto") {
     const even = bytes.length % 2 === 0;
@@ -108,7 +120,11 @@ function one(input: string, f: string, e: string) {
       bytes,
     );
   } catch {
-    throw Error("Invalid " + e + " bytes. Change encoding.");
+    throw Error(
+      "Invalid " +
+        e +
+        " bytes. Choose another encoding or Binary to inspect the bytes.",
+    );
   }
   return { bytes, text, step: (ps ? "PowerShell · " : "") + f + " → " + e };
 }
@@ -116,7 +132,12 @@ export function decode(s: string, f = "Auto", e = "Auto", depth = 1) {
   if (!s || s.length > 500000) throw Error("Enter 1–500,000 characters");
   let result = one(s, f, e);
   const history = [result.step];
-  while (!f.startsWith("Encode") && history.length < Math.min(depth, 5)) {
+  while (
+    !f.startsWith("Encode") &&
+    f !== "Plain text" &&
+    e !== "Binary" &&
+    history.length < Math.min(Math.floor(depth), 5)
+  ) {
     try {
       const next = one(result.text, "Auto", e);
       if (next.text === result.text) break;
@@ -131,7 +152,8 @@ export function decode(s: string, f = "Auto", e = "Auto", depth = 1) {
 export function clean(s: string, flags: string[]) {
   if (flags.includes("Remove NUL")) s = s.replace(/\u0000/g, "");
   if (flags.includes("Normalize EOL")) s = s.replace(/\r\n?/g, "\n");
-  if (flags.includes("Trim spaces")) s = s.replace(/[ \t]+/g, " ");
+  if (flags.includes("Trim spaces"))
+    s = s.replace(/[ \t]+/g, " ").replace(/^ | $/gm, "");
   if (flags.includes("Join lines")) s = s.replace(/[\r\n]+/g, " ");
   if (flags.includes("Show hidden"))
     s = s.replace(/[\p{Cc}\p{Cf}]/gu, (x) =>

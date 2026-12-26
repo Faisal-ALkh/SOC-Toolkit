@@ -5,3 +5,5 @@ playwright-report/
 .env*
 *.log
 SOC-Toolkit-*.zip
+
+public/network/

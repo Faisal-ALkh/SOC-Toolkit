@@ -1,12 +1,20 @@
 import { useState, useRef, useEffect } from "react";
 import { ScanLine, Play, Trash2, Pencil } from "lucide-react";
 import { classify, merge, type Row } from "./ioc";
-import { initial, bounds } from "./time";
+import { initial, bounds, local } from "./time";
 import { ranges, zones } from "./config";
 import { options } from "./query";
 import { Input, Toggle, Select, Clip, Save, useJob, Code } from "./ui";
 import { Table, Mappings, type Props } from "./settings";
 type Group = { p: string; queries: { count: number; text: string }[] };
+function repeated(value: string, zone: string) {
+  if (!value) return false;
+  try {
+    return local(value, zone, "earlier") !== local(value, zone, "later");
+  } catch {
+    return false;
+  }
+}
 export function Sweep({
   c,
   patch,
@@ -26,18 +34,54 @@ export function Sweep({
     [at, setAt] = useState<Row>(),
     [o, setO] = useState(options),
     [time, setTime] = useState(initial),
+    [timed, setTimed] = useState(false),
     [range, setRange] = useState(""),
     [groups, setGroups] = useState<Group[]>([]),
     [version, setVersion] = useState(0);
   const job = useJob(),
-    file = useRef(0);
+    file = useRef(0),
+    editor = useRef<HTMLDivElement>(null);
   useEffect(() => {
     job.stop();
     setGroups([]);
-  }, [c, time, range, o, priv, internal]);
+  }, [
+    c.siem,
+    timed,
+    timed ? c.zone : null,
+    timed ? c.range : null,
+    c.count,
+    c.index,
+    timed ? c.stamp : null,
+    c.Splunk,
+    c.Elastic,
+    c.table,
+    c.sort,
+    c.preset,
+    c.presets,
+    c.layout,
+    time,
+    range,
+    o,
+    priv,
+    internal,
+  ]);
+  useEffect(() => {
+    if (at) editor.current?.querySelector("input")?.focus();
+  }, [at]);
   const [copied, mark] = useState<string[]>([]);
   const [snapshot, snap] = useState<number>();
-  const t = { ...time, zone: c.zone, range: range || c.range };
+  const preset = c.range === "Unrestricted" ? initial.range : c.range;
+  const t = {
+    ...time,
+    zone: c.zone,
+    range: timed ? range || preset : "Unrestricted",
+    first: time.zone === c.zone ? time.first : "",
+    last: time.zone === c.zone ? time.last : "",
+  };
+  const repeatedStart =
+    ["Start until now", "Custom"].includes(t.range) &&
+    repeated(t.start, c.zone);
+  const repeatedEnd = t.range === "Custom" && repeated(t.end, c.zone);
   let windowTime: ReturnType<typeof bounds> = null,
     problem = "";
   try {
@@ -51,7 +95,7 @@ export function Sweep({
       ? "Invalid"
       : x.off
         ? "Manual"
-        : priv && x.scope === "Private" && x.type.startsWith("IP")
+        : priv && x.scope === "Private"
           ? "Private IP"
           : internal && x.scope === "Internal"
             ? "Internal"
@@ -59,14 +103,19 @@ export function Sweep({
   const chosen = rows.filter((x) => !reason(x)),
     values = chosen.map((x) => x.value).join("\n");
   const types = [...new Set(rows.map((x) => x.type))];
+  const searchText = q.toLowerCase().trim();
   const filtered = rows.filter(
     (x) =>
       (filter === "All" ||
         filter === x.type ||
         (filter === "Excluded" && reason(x)) ||
         (filter === "Selected" && !reason(x)) ||
+        (filter === "Private" && x.scope === "Private") ||
+        (filter === "Internal" && x.scope === "Internal") ||
+        (filter === "Duplicates" && x.origins.length > 1) ||
         (filter === "Ambiguous" && x.issue && x.type !== "Invalid")) &&
-      x.value.toLowerCase().includes(q.toLowerCase()),
+      (x.value.toLowerCase().includes(searchText) ||
+        x.origins.some((y) => y.original.toLowerCase().includes(searchText))),
   );
   const hosts = [...new Set(rows.flatMap((x) => (x.host ? [x.host] : [])))];
   const pageNo = Math.min(
@@ -79,6 +128,16 @@ export function Sweep({
     setGroups([]);
     setEdit("");
     setAt(undefined);
+    if (types.includes(filter) && !a.some((x) => x.type === filter))
+      setFilter("All");
+  }
+  function selectFiltered(off: boolean) {
+    const matched = new Set(filtered);
+    update(
+      rows.map((x) =>
+        matched.has(x) && !reason({ ...x, off: false }) ? { ...x, off } : x,
+      ),
+    );
   }
   function generate() {
     mark([]);
@@ -112,6 +171,11 @@ export function Sweep({
             }}
           />
         </div>
+        <p>
+          {mixed
+            ? "Extract indicators from log entries and key/value pairs."
+            : "Separate URLs with spaces or new lines to keep punctuation intact."}
+        </p>
         <textarea
           aria-label="Indicators"
           spellCheck={false}
@@ -195,25 +259,42 @@ export function Sweep({
           </button>
           <button onClick={reset}>Reset</button>
         </div>
-        <div className="row">
-          <Input
-            label={at ? "Edit indicator" : "Add indicator"}
-            value={edit}
-            set={setEdit}
-          />
-          <button
-            disabled={!edit.trim() || edit.length > 8192}
-            onClick={() => {
-              const x = classify(edit.trim());
-              if (at) x.origins = at.origins;
-              update(
-                merge(at ? rows.map((y) => (y === at ? x : y)) : [...rows, x]),
-              );
-            }}
-          >
-            {at ? "Apply" : "Add"}
-          </button>
-        </div>
+        {rows.length > 0 && (
+          <div className="row" ref={editor}>
+            <Input
+              label={at ? "Edit indicator" : "Add indicator"}
+              value={edit}
+              set={setEdit}
+            />
+            <button
+              disabled={!edit.trim() || edit.length > 8192}
+              onClick={() => {
+                const x = classify(edit.trim());
+                if (at) {
+                  x.origins = at.origins;
+                  x.off = at.off;
+                }
+                update(
+                  merge(
+                    at ? rows.map((y) => (y === at ? x : y)) : [...rows, x],
+                  ),
+                );
+              }}
+            >
+              {at ? "Apply" : "Add"}
+            </button>
+            {at && (
+              <button
+                onClick={() => {
+                  setEdit("");
+                  setAt(undefined);
+                }}
+              >
+                Cancel edit
+              </button>
+            )}
+          </div>
+        )}
         {rows.length > 0 && (
           <>
             <div className="row">
@@ -249,7 +330,16 @@ export function Sweep({
               />
               <Select
                 label="Filter"
-                list={["All", "Selected", "Excluded", "Ambiguous", ...types]}
+                list={[
+                  "All",
+                  "Selected",
+                  "Excluded",
+                  "Ambiguous",
+                  "Private",
+                  "Internal",
+                  "Duplicates",
+                  ...types,
+                ]}
                 value={filter}
                 set={(x) => {
                   setFilter(x);
@@ -272,6 +362,23 @@ export function Sweep({
                   setGroups([]);
                 }}
               />
+            </div>
+            <div className="row">
+              <button
+                disabled={
+                  !filtered.some((x) => x.off && !reason({ ...x, off: false }))
+                }
+                onClick={() => selectFiltered(false)}
+              >
+                Include filtered
+              </button>
+              <button
+                disabled={!filtered.some((x) => !reason(x))}
+                onClick={() => selectFiltered(true)}
+              >
+                Exclude filtered
+              </button>
+              <small>{filtered.length} matches</small>
             </div>
             {filtered.slice(pageNo * 50, pageNo * 50 + 50).map((x) => (
               <div className="candidate" key={x.value}>
@@ -316,16 +423,23 @@ export function Sweep({
               </div>
             ))}
             <div className="row">
-              <button disabled={!pageNo} onClick={() => setPage(pageNo - 1)}>
-                Previous
-              </button>
-              {filtered.length} matches · page {pageNo + 1}
-              <button
-                disabled={(pageNo + 1) * 50 >= filtered.length}
-                onClick={() => setPage(pageNo + 1)}
-              >
-                Next
-              </button>
+              {filtered.length > 50 && (
+                <>
+                  <button
+                    disabled={!pageNo}
+                    onClick={() => setPage(pageNo - 1)}
+                  >
+                    Previous
+                  </button>
+                  {filtered.length} matches · page {pageNo + 1}
+                  <button
+                    disabled={(pageNo + 1) * 50 >= filtered.length}
+                    onClick={() => setPage(pageNo + 1)}
+                  >
+                    Next
+                  </button>
+                </>
+              )}
               <Clip data={values} label="Copy selected" />
               <Save data={values} file="indicators.txt" />
             </div>
@@ -384,13 +498,6 @@ export function Sweep({
               set={(index) => patch({ index })}
             />
           )}
-          {c.siem !== "Splunk" && (
-            <Input
-              label="Timestamp field"
-              value={c.stamp}
-              set={(stamp) => patch({ stamp })}
-            />
-          )}
         </div>
         <div className="row">
           <Toggle
@@ -406,77 +513,125 @@ export function Sweep({
             />
           )}
         </div>
-        <p>
-          General searches match phrases across searchable content. Directional
-          IPs and domain trees always use mapped fields. Fields mode uses exact
-          values on keyword fields.
-        </p>
+        {o.mode !== "Fields" && (
+          <small>
+            General search uses phrases. IP direction and subdomain matching
+            still require fields.
+          </small>
+        )}
         <Mappings c={c} patch={patch} />
         <div className="row">
-          <Select
-            label="Time range"
-            value={t.range}
-            list={ranges}
-            set={setRange}
-          />
-          <Select
-            label="Time zone"
-            value={c.zone}
-            list={zones}
-            set={(zone) => patch({ zone })}
-          />
-          {["Start until now", "Custom"].includes(t.range) && (
-            <>
-              <Input
-                type="datetime-local"
-                label="Start"
-                value={t.start}
-                set={(start) => setTime({ ...t, start })}
-              />
-              <Select
-                label="Repeated start"
-                list={["", "earlier", "later"]}
-                value={t.first}
-                set={(first) => setTime({ ...t, first })}
-              />
-            </>
-          )}
-          {t.range === "Custom" ? (
-            <>
-              <Input
-                type="datetime-local"
-                label="End"
-                value={t.end}
-                set={(end) => setTime({ ...t, end })}
-              />
-              <Select
-                label="Repeated end"
-                list={["", "earlier", "later"]}
-                value={t.last}
-                set={(last) => setTime({ ...t, last })}
-              />
-            </>
-          ) : (
-            t.range !== "Unrestricted" && (
-              <Toggle
-                label="Moving now"
-                value={t.moving}
-                set={(moving) => setTime({ ...t, moving })}
-              />
-            )
+          <Toggle label="Add time range" value={timed} set={setTimed} />
+          {!timed && (
+            <small className="self-center">Set the time in your SIEM.</small>
           )}
         </div>
-        {windowTime && (
-          <p>
-            {groups.length && !t.moving ? "Generated interval" : "Preview"} ·
-            inclusive start → exclusive end
-            <br />
-            {windowTime.label}
-            <br />
-            {windowTime.from} → {windowTime.to} (UTC)
-          </p>
+        {timed && (
+          <>
+            <div className="row">
+              <Select
+                label="Time range"
+                value={t.range}
+                list={ranges.filter((value) => value !== "Unrestricted")}
+                set={(x) => {
+                  setRange(x);
+                  if (x === "Custom") setTime({ ...time, moving: false });
+                }}
+              />
+              <Select
+                label="Time zone"
+                value={c.zone}
+                list={zones}
+                set={(zone) => {
+                  patch({ zone });
+                  setTime({ ...time, first: "", last: "" });
+                }}
+              />
+              {c.siem !== "Splunk" && (
+                <Input
+                  label="Timestamp field"
+                  value={c.stamp}
+                  set={(stamp) => patch({ stamp })}
+                />
+              )}
+              {["Start until now", "Custom"].includes(t.range) && (
+                <>
+                  <Input
+                    type="datetime-local"
+                    label="Start"
+                    value={t.start}
+                    set={(start) => setTime({ ...t, start, first: "" })}
+                  />
+                  {repeatedStart && (
+                    <Select
+                      label="Repeated start"
+                      list={["", "earlier", "later"]}
+                      value={t.first}
+                      set={(first) => setTime({ ...t, first })}
+                    />
+                  )}
+                </>
+              )}
+              {t.range === "Custom" ? (
+                <>
+                  <Input
+                    type="datetime-local"
+                    label="End"
+                    value={t.end}
+                    set={(end) => setTime({ ...t, end, last: "" })}
+                  />
+                  {repeatedEnd && (
+                    <Select
+                      label="Repeated end"
+                      list={["", "earlier", "later"]}
+                      value={t.last}
+                      set={(last) => setTime({ ...t, last })}
+                    />
+                  )}
+                </>
+              ) : (
+                t.range !== "Unrestricted" && (
+                  <Toggle
+                    label="Moving now"
+                    value={t.moving}
+                    set={(moving) => setTime({ ...t, moving })}
+                  />
+                )
+              )}
+            </div>
+            {["Start until now", "Custom"].includes(t.range) && (
+              <div className="row">
+                <Toggle
+                  label="End at now"
+                  value={t.range === "Start until now"}
+                  set={(x) => {
+                    setRange(x ? "Start until now" : "Custom");
+                    setTime({ ...time, moving: false });
+                  }}
+                />
+                {(repeatedStart || repeatedEnd) && (
+                  <small>
+                    Choose which occurrence of the repeated hour to use.
+                  </small>
+                )}
+              </div>
+            )}
+            {t.moving && t.range !== "Unrestricted" && (
+              <p>Each batch uses the time when you run it.</p>
+            )}
+            {windowTime && (
+              <p>
+                {groups.length && !t.moving ? "Generated interval" : "Preview"}{" "}
+                · inclusive start → exclusive end
+                <br />
+                {windowTime.label}
+                <br />
+                {windowTime.from} → {windowTime.to} (UTC)
+              </p>
+            )}
+            {problem && <p role="alert">{problem}</p>}
+          </>
         )}
-        {problem && <p role="alert">{problem}</p>}
         <Table c={c} patch={patch} />
         <div className="row">
           {["range", "number"].map((type) => (
@@ -516,14 +671,34 @@ export function Sweep({
       </section>
       {job.busy && <p role="status">Processing…</p>}
       {job.error && <p role="alert">{job.error}</p>}
+      {job.error.includes("General") && (
+        <button
+          onClick={() =>
+            setO({ ...o, mode: "General", direction: "Both", sub: false })
+          }
+        >
+          Use General search for all indicators and both directions
+        </button>
+      )}
       {groups.map(({ p, queries }) => {
         const all = queries.map((x) => x.text).join("\n\n\n");
         return (
           <section key={p + version}>
             <h2>{p === "Elastic" ? "Elastic KQL" : "Splunk SPL"}</h2>
             {p === "Elastic" && (
-              <p>The Kibana Discover time picker can narrow results further.</p>
+              <p>
+                {timed
+                  ? "The Kibana time picker can narrow results further."
+                  : "Set the time in Kibana Discover."}
+              </p>
             )}
+            {p === "Elastic" &&
+              Object.values(c.Elastic).some((v) => v.includes("~")) && (
+                <p>
+                  Mappings marked ~ use analyzed phrase matching. Verify that
+                  those fields are searchable in this data view.
+                </p>
+              )}
             <div className="row">
               <Clip
                 label="Copy All"

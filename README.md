@@ -10,6 +10,7 @@ Use Node.js 24 and npm from the project root.
 
 ```sh
 npm ci
+npm run network-data
 npm run dev
 ```
 
@@ -33,7 +34,7 @@ On a clean Linux runner use `npx playwright install --with-deps chromium`. On Wi
 1. Open **IOC Sweep Generator** with Alt+1. Paste one value per line for the least ambiguous input. For event text, enable **Mixed logs**. Supported local file extensions are TXT, LOG, CSV and JSON, up to 2,000,000 bytes. Use quoted CSV for fields containing commas. Valid URLs can themselves contain commas and semicolons.
 2. Choose **Extract IOCs**. Review original lines, counts, ambiguous candidates and exclusions before generating. Hash length and hexadecimal syntax do not establish that a file exists. A dotted number can be a version. Hostnames derived from emails and URLs require separate inclusion.
 3. Select a platform, direction and search mode. Choose **Fields** for mapped comparisons. **General** uses phrases whose behavior depends on tokenization and searchable fields. **Combined** includes both. Directional IP and subdomain searches still require field mappings to constrain their scope.
-4. Set a time range, batch count and optional size cap. Generate the queries, then copy each batch into the matching product. Combined downloads separate queries with blank lines. The length warning is advisory. Check the limits of the destination environment.
+4. Leave **Add time range** off to set time in your SIEM. Turn it on to embed the interval in SPL and KQL. Settings controls the initial preset only when enabled. Choose a batch count and optional size cap. Generate the queries, then copy each batch into the matching product. Combined downloads separate queries with blank lines. The length warning is advisory. Check the limits of the destination environment.
 
 **Example field mappings**
 
@@ -51,7 +52,7 @@ Enter comma-separated alternatives within a mapping. Check the actual Splunk ext
 
 **Time and output example**
 
-For two synthetic indicators, use **Both**, **Fields**, the default IP and domain mappings, a custom Asia/Riyadh interval from 15 December 2026 00:00 to 18 December 2026 00:00, and the Splunk Firewall preset with no sorting. The start is inclusive and the end exclusive.
+For two synthetic indicators, use **Both**, **Fields**, the default IP and domain mappings, **Add time range** with a custom Asia/Riyadh interval from 15 December 2026 00:00 to 18 December 2026 00:00, and the Splunk Firewall preset with no sorting. The start is inclusive and the end exclusive.
 
 ```text
 index=* earliest=1797282000 latest=1797541200
@@ -64,25 +65,31 @@ index=* earliest=1797282000 latest=1797541200
 AND (source.ip: "192.0.2.10" OR destination.ip: "192.0.2.10" OR dns.question.name: "example.org")
 ```
 
-Relative durations use elapsed seconds. The default freezes a common interval for every batch. **Moving now** reevaluates relative expressions at execution. Resolve repeated wall times with the earlier or later offset. Nonexistent local times are rejected. **Unrestricted** omits embedded time conditions. The Kibana Discover time picker can further narrow results. Splunk's `sort 0` avoids the default sort count cap and can be expensive. Other platform limits still apply. See [Splunk time modifiers](https://help.splunk.com/en/splunk-enterprise/spl-search-reference/10.6/time-format-variables-and-modifiers/time-modifiers) and the [Elastic KQL reference](https://www.elastic.co/docs/reference/query-languages/kql).
+Relative durations use elapsed seconds. The default freezes a common interval for every batch. **Moving now** reevaluates relative expressions at execution. Resolve repeated wall times with the earlier or later offset. Nonexistent local times are rejected. The Kibana Discover time picker can further narrow results. Splunk's `sort 0` avoids the default sort count cap and can be expensive. Other platform limits still apply. See [Splunk time modifiers](https://help.splunk.com/en/splunk-enterprise/spl-search-reference/10.6/time-format-variables-and-modifiers/time-modifiers) and the [Elastic KQL reference](https://www.elastic.co/docs/reference/query-languages/kql).
 
 ## IOC Intelligence
 
 Use Alt+2, enter an indicator and choose **Analyze**. Choose one candidate if the input contains multiple indicators. The app performs local classification and starts eligible, enabled requests together. Each card has independent status. An HTTP 429 indicates a quota limit. A missing report, authentication failure, timeout or unavailable response provides no detection count. Retrieval time describes the lookup. Source analysis dates may be unknown.
 
+You can also paste a single authorized VirusTotal v3 report object or AbuseIPDB v2 check response as JSON in the same input. Analyze reads supported fields locally without contacting providers. Only use reports you have permission to process and share.
+
 ### Provider boundaries
 
 | Provider | What the app can show | Access, quotas and reuse |
 | --- | --- | --- |
+| [DB-IP Lite](https://db-ip.com/) | Country, ASN, network name and associated address range for IPv4 and IPv6. The browser searches a shared file from this site without transmitting the address. | The build converts [country](https://db-ip.com/db/download/ip-to-country-lite) and [ASN](https://db-ip.com/db/download/ip-to-asn-lite) CSVs to a compressed index, using the current or previous month. Redeploy to refresh it. Retain [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) attribution. |
+| [GeoJS](https://www.geojs.io/docs/v1/endpoints/geo/) | One request with the selected eligible public IP. Estimated city, country, network and accuracy depend on coverage. | Keyless public service subject to [GeoJS terms](https://www.geojs.io/tos/) and availability. |
+| [IPsum](https://github.com/stamparm/ipsum) | The browser checks a public IPv4 address against a shared daily list downloaded from GitHub. No IP is sent in the request. No match cannot establish safety. | Unlicense. Results show the snapshot date and flag data older than 72 hours. |
+| [CIRCL hashlookup](https://www.circl.lu/services/hashlookup/) | Manual link to an existing hash record where supported. | Browser access is limited by CORS. Check licensing and attribution before reuse. |
 | [IP data by IPinfo](https://ipinfo.io/) | Optional inline Lite lookup of one eligible public IP, with a direct report link. Country, continent, ASN, AS name and AS domain depend on the response. Lite does not promise city, region, hostnames, proxy status, alternate locations or anycast. | [Lite terms and limits](https://support.ipinfo.io/hc/en-us/articles/34121895556242-Legacy-Free-API-vs-IPinfo-Lite) describe unlimited free requests with attribution. Set a personal token in Settings for the [Bearer-authenticated endpoint](https://ipinfo.io/developers). Preserve attribution when sharing data. |
-| [Google Public DNS](https://developers.google.com/speed/public-dns/docs/doh/json) | Up to five JSON GET requests for A, AAAA, MX, TXT and CNAME records of the selected hostname. No follow-up IP lookups. | No key. Google's [rate guidance](https://developers.google.com/speed/public-dns/docs/isp) lists 1,500 queries per second per IPv4 address or IPv6 /64. Shared networks can be throttled. Follow [service terms](https://developers.google.com/speed/public-dns/terms). |
+| [Google Public DNS](https://developers.google.com/speed/public-dns/docs/doh/json) | One PTR query for the selected eligible public IP or up to five JSON GET requests for A, AAAA, MX, TXT and CNAME records of the selected hostname. No follow-up IP lookups. | No key. Google's [rate guidance](https://developers.google.com/speed/public-dns/docs/isp) lists 1,500 queries per second per IPv4 address or IPv6 /64. Shared networks can be throttled. Follow [service terms](https://developers.google.com/speed/public-dns/terms). |
 | Registry RDAP | One GET for the registrable domain under .com, .net or .org. Other suffixes use an ICANN Lookup link. Registration events, status, nameservers, DNSSEC and contact fields depend on the registry response. | Public access without a token. Check the [IANA registry](https://data.iana.org/rdap/dns.json), [Verisign terms](https://www.verisign.com/legal-center/rdap-terms) and [Public Interest Registry notices](https://rdap.publicinterestregistry.org/rdap/domain/example.org). These services restrict bulk automation and unsolicited marketing. Throttling varies, with no guaranteed request allowance. |
-| VirusTotal | Manual links for IPs, domains and MD5, SHA-1 or SHA-256 file reports. SHA-512 is local only. No inline engine counts, votes, file metadata, signature verification or URL verdicts. | The [Public API](https://docs.virustotal.com/reference/public-vs-premium-api) requires a key, permits 4 requests per minute and 500 per day, and restricts commercial use and business workflows. No key is accepted here. [Web searches](https://docs.virustotal.com/docs/searching) can cause scanning and inclusion in the provider dataset. No automated searches, submissions or uploads. |
-| AbuseIPDB | Direct IP report link. No inline abuse score, comments, categories or report history. | The [v2 API](https://docs.abuseipdb.com/api/v2) requires a key. The free daily limits include 1,000 checks and 100 report-list requests. [Usage terms](https://www.abuseipdb.com/legal) restrict republication and redistribution. The app neither accepts a key nor republishes reports. |
+| VirusTotal | Manual links for IPs, domains and MD5, SHA-1 or SHA-256 file reports. SHA-512 is local only. Engine counts, votes and file or signature metadata require supplied report data. | The [Public API](https://docs.virustotal.com/reference/public-vs-premium-api) requires a key, permits 4 requests per minute and 500 per day, and restricts commercial use and business workflows. No key is accepted here. [Web searches](https://docs.virustotal.com/docs/searching) can cause scanning and inclusion in the provider dataset. No automated searches, submissions or uploads. |
+| AbuseIPDB | Direct IP report link. Abuse score and report details require supplied report data. | The [v2 API](https://docs.abuseipdb.com/api/v2) requires a key. The free daily limits include 1,000 checks and 100 report-list requests. [Usage terms](https://www.abuseipdb.com/legal) restrict republication and redistribution. The app neither accepts a key nor republishes reports. |
 
 A URL defaults to host analysis. Full public URL scope can offer a manual provider search for eligible values. It does not retrieve a full-URL verdict. No API identifier is treated as an undocumented GUI report ID. See the [VirusTotal URL identifier specification](https://docs.virustotal.com/reference/url). The browser never fetches a submitted URL. Sensitive URLs remain local apart from eligible hostname analysis. A registrant, registrar, hosting provider and website operator may all differ. IP metadata cannot establish a person's physical location. A signature with no available evidence remains unknown.
 
-**What was checked.** An unauthenticated OPTIONS probe with the intended Pages origin and an authorization preflight returned HTTP 204 with the requested header allowed at IPinfo Lite. AbuseIPDB returned 405. VirusTotal returned 200 without an Allow-Origin response header. These probes describe the tested requests only. They establish neither authenticated access nor usage rights. DNS and RDAP use simple GET requests, which can still fail due to provider policy, network filtering, redirects or CORS. A server-side request to the .org registry returned its terms for example.org. Browser fixtures exercise the UI independently of live provider availability. Review provider terms before reuse, including any export or republication of individual records.
+Provider access may fail due to quotas, network filtering, redirects or CORS. Check provider terms before reusing or sharing records.
 
 ## Decode and clean text
 
@@ -113,10 +120,8 @@ The public repository [Faisal-ALkh/SOC-Toolkit](https://github.com/Faisal-ALkh/S
 
 ## Verification report
 
-TypeScript, ESLint and the production build passed on Windows with Node 24. All 33 unit tests and eight Playwright tests passed. Tests covered all requested batch sizes and slider positions, the Riyadh acceptance example, daylight-saving boundaries, keyboard navigation, a 375-pixel mobile viewport, clipboard fallback, CSV import, cancellation, storage and network behavior. A large-input regression initially timed out during automated text insertion. The revised browser test dispatches a synthetic paste event containing 10,000 domains and imports a separate TXT file with the same contents. For inputs over 50,000 characters, Sweep previews 5,000 characters and processes the entire input. No desktop clipboard contents were needed. npm audit reported zero known vulnerabilities among production dependencies at check time.
+The Windows build passed TypeScript, ESLint, 53 unit tests and 11 browser tests. Coverage includes opt-in time ranges, batch partitioning to 10,000 indicators, the Riyadh example, DST boundaries, keyboard navigation, an emulated 375-pixel viewport, clipboard fallback, CSV import, cancellation, storage and network behavior.
 
-Headless Microsoft Edge retrieved A, AAAA, TXT and MX answers through Google Public DNS and registration records from Verisign and Public Interest Registry for example.com and example.org on the local production preview. No real IPinfo token was used. IPinfo behavior, provider errors, conflicts, late responses and quota handling were tested with isolated fixtures. VirusTotal and AbuseIPDB report pages were not tested as authenticated services. No generated searches ran inside Splunk or Kibana. The mobile checks used an emulated viewport. Safari, Firefox and physical mobile devices remain unverified.
-
-The first [GitHub Actions build and deployment](https://github.com/Faisal-ALkh/SOC-Toolkit/actions/runs/51901154925) succeeded. All eight browser tests passed against the public site. Separate live checks confirmed direct refresh on all six routes, preference persistence and reset, IPv6 link destinations, CSV and JSON export, and Google Public DNS and registry RDAP responses for example.com, example.net and example.org. The first build used the browser’s default icon URL, which returned 404. The project now bundles the shield icon under the Pages base path.
+Live provider checks used public test addresses and example domains for GeoJS, IPsum, Google Public DNS and registry RDAP. IPinfo, quota handling and supplied report fields were tested with fixtures. No authenticated VirusTotal or AbuseIPDB API calls were made. Queries were checked as generated text only. Safari, Firefox and physical mobile devices remain unverified.
 
 Review the third-party notices in public/THIRD-PARTY-NOTICES.txt when distributing the build. The static archive contains the contents of dist/ and expects to be served at /SOC-Toolkit/. The source archive includes the workflow and tests. Neither archive includes local dependency folders, access credentials or test artifacts.

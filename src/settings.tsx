@@ -7,7 +7,7 @@ import {
   type Config,
 } from "./config";
 import { Input, Select, Toggle, Save, Code } from "./ui";
-import { table } from "./query";
+import { table, isTableField } from "./query";
 export type Props = { c: Config; patch: (x: Partial<Config>) => void };
 export function Mappings({ c, patch }: Props) {
   return (
@@ -16,12 +16,12 @@ export function Mappings({ c, patch }: Props) {
       {(["Splunk", "Elastic"] as const)
         .filter((p) => c.siem !== (p === "Splunk" ? "Elastic" : "Splunk"))
         .map((p) => (
-          <div key={p}>
-            <h3>{p}</h3>
+          <fieldset key={p}>
+            <legend className="font-semibold">{p}</legend>
             <p>
               {p === "Splunk"
                 ? "Check field extractions. Try src, source_ip, dest, destination_ip, query, http_host or file_hash."
-                : "Use searchable keyword or IP fields. Alternatives include client.ip, server.ip, related.ip, url.domain, destination.domain, host.name and process.hash.sha256. Analyzed text such as event.original, when searchable, may only match phrases."}{" "}
+                : "Use searchable keyword or IP fields. Alternatives include client.ip, server.ip, related.ip, url.domain, destination.domain, host.name and process.hash.sha256. Verify your data view first. Prefix analyzed text fields with ~ for phrase semantics, for example ~message. Use ~event.original only if indexed. Domain trees and directional IPs require dedicated fields."}{" "}
               Separate alternatives with commas. Related applies only to both
               directions.
             </p>
@@ -35,7 +35,7 @@ export function Mappings({ c, patch }: Props) {
                 />
               ))}
             </div>
-          </div>
+          </fieldset>
         ))}
     </details>
   );
@@ -94,7 +94,9 @@ export function Table({ c, patch }: Props) {
             {warn && <p role="alert">{warn}</p>}
             <div className="row">
               <Input label="Find column" value={q} set={setQ} />
-              <button onClick={() => save(Object.values(c.fields))}>
+              <button
+                onClick={() => save([...cols, ...Object.values(c.fields)])}
+              >
                 Select all
               </button>
               <button onClick={() => save([])}>Clear</button>
@@ -116,12 +118,25 @@ export function Table({ c, patch }: Props) {
                     aria-label={"Map " + key}
                     defaultValue={v}
                     key={v}
+                    spellCheck={false}
+                    autoComplete="off"
+                    maxLength={256}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") e.currentTarget.blur();
+                      if (e.key === "Escape") {
+                        e.currentTarget.value = v;
+                        e.currentTarget.blur();
+                      }
+                    }}
                     onBlur={(e) => {
                       const x = e.target.value.trim();
                       if (x === v) return;
                       if (
-                        !/^[a-z_]\w*(?:\.\w+)*$/i.test(x) ||
-                        Object.values(c.fields).includes(x)
+                        !isTableField(x) ||
+                        Object.values(c.fields).includes(x) ||
+                        Object.values(c.presets).some((s) =>
+                          s.split(" ").includes(x),
+                        )
                       ) {
                         e.target.value = v;
                         warning(
@@ -150,7 +165,7 @@ export function Table({ c, patch }: Props) {
           <div className="row">
             <Input label="Custom field" value={custom} set={setCustom} />
             <button
-              disabled={!/^[a-z_][\w.]*$/i.test(custom)}
+              disabled={!isTableField(custom) || cols.includes(custom)}
               onClick={() => {
                 save([...cols, custom]);
                 setCustom("");
@@ -158,26 +173,43 @@ export function Table({ c, patch }: Props) {
             >
               Add column
             </button>
+            {custom && (!isTableField(custom) || cols.includes(custom)) && (
+              <small role="status">
+                {cols.includes(custom)
+                  ? "Already selected."
+                  : "Enter a valid Splunk field name."}
+              </small>
+            )}
           </div>
           <div className="row">
             {cols.map((v, i) => (
               <span
                 className="chip"
-                key={i}
+                key={v}
                 draggable
-                onDragStart={() => setDrag(i)}
+                onDragStart={(e) => {
+                  e.dataTransfer.setData("text/plain", v);
+                  setDrag(i);
+                }}
+                onDragEnd={() => setDrag(-1)}
                 onDragOver={(e) => e.preventDefault()}
-                onDrop={() => move(drag, i)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  move(drag, i);
+                  setDrag(-1);
+                }}
               >
                 {v}
                 <button
                   aria-label={"Move " + v + " left"}
+                  disabled={i === 0}
                   onClick={() => move(i, i - 1)}
                 >
                   ←
                 </button>
                 <button
                   aria-label={"Move " + v + " right"}
+                  disabled={i === cols.length - 1}
                   onClick={() => move(i, i + 1)}
                 >
                   →
@@ -222,7 +254,7 @@ export function Settings({
                   "Theme",
                   "Preferred SIEM",
                   "Time zone",
-                  "Time range",
+                  "Time preset when enabled",
                   "Decoder format",
                   "Query formatting",
                 ][i]
@@ -253,11 +285,31 @@ export function Settings({
           />
         </div>
         <Mappings c={c} patch={patch} />
-        <Table c={c} patch={patch} />
+        {c.siem !== "Elastic" && (
+          <details>
+            <summary>Splunk table presets</summary>
+            <Table c={c} patch={patch} />
+          </details>
+        )}
       </section>
       <section>
         <h2>Provider preferences</h2>
         <div className="row">
+          <Toggle
+            label="GeoJS location & ASN"
+            value={c.geo}
+            set={(geo) => patch({ geo })}
+          />
+          <Toggle
+            label="DB-IP Lite ranges"
+            value={c.database}
+            set={(database) => patch({ database })}
+          />
+          <Toggle
+            label="IPsum blocklists"
+            value={c.ipsum}
+            set={(ipsum) => patch({ ipsum })}
+          />
           <Toggle
             label="Google Public DNS"
             value={c.dns}
@@ -283,7 +335,10 @@ export function Settings({
             onChange={(e) => setToken(e.target.value.trim())}
           />
         </label>
-        <p>VirusTotal and AbuseIPDB provide report links only.</p>
+        <p>
+          Only IPinfo requires a token. VirusTotal and AbuseIPDB support links
+          and supplied reports.
+        </p>
       </section>
       <section>
         <h2>Preferences</h2>
