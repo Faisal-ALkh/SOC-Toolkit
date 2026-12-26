@@ -509,3 +509,7 @@ Public suffix data from https://publicsuffix.org/list/ under the Mozilla Public 
 DB-IP Lite IP to Country and IP to ASN databases (https://db-ip.com/)
 Creative Commons Attribution 4.0 https://creativecommons.org/licenses/by/4.0/
 Monthly CSV ranges converted to a compressed binary index. The dataset header and lookup results identify the edition.
+
+IPsum Threat Intelligence Feed by Miroslav Stampar (https://github.com/stamparm/ipsum)
+Unlicense https://unlicense.org/
+The bundled IPv4 list retains its source header and update timestamp.

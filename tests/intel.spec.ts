@@ -196,25 +196,22 @@ test("A failed request preserves registration and stale responses cannot replace
   await expect(page.locator("body")).not.toContainText("stale fixture");
 });
 
-test("IPinfo Lite uses a session token only on the supported endpoint, and Clear All removes it", async ({
+test("No API key fields or prompts, even with old preferences or disabled sources", async ({
   page,
 }) => {
-  let authorized = false;
-  const calls = await intercept(page, async (r) => {
-    authorized =
-      (await r.request().headerValue("authorization")) ===
-      "Bearer fixture-session";
-    await r.fulfill({
-      headers,
-      json: {
-        country: "Canada",
-        country_code: "CA",
-        asn: "AS64512",
-        as_name: "Fixture network",
-      },
-    });
-  });
+  const calls = await intercept(page);
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "soc.preferences",
+      JSON.stringify({ lite: true, theme: "Light" }),
+    ),
+  );
   await page.goto("./#settings");
+  await expect(page.getByLabel("Theme", { exact: true })).toHaveValue("Light");
+  await expect(page.locator('input[type="password"]')).toHaveCount(0);
+  await expect(page.locator("body")).not.toContainText(
+    /API key|IPinfo Lite|token required/i,
+  );
   for (const label of [
     "Google Public DNS",
     "GeoJS location & ASN",
@@ -222,27 +219,21 @@ test("IPinfo Lite uses a session token only on the supported endpoint, and Clear
     "IPsum blocklists",
   ])
     await page.getByLabel(label, { exact: true }).uncheck();
-  await page.getByLabel("IPinfo Lite token").fill("fixture-session");
   await page.getByLabel("Splunk index", { exact: true }).fill("fixture_index");
   await button(page, "Save preferences").click();
+  expect(
+    await page.evaluate(() => localStorage.getItem("soc.preferences")),
+  ).not.toContain('"lite"');
   await checkStorage(page);
   await page.goto("./#intelligence");
-  await field(page).fill("8.8.8.8");
-  expect(calls).toHaveLength(0);
-  await button(page, "Analyze").click();
-  await expect(card(page, "IPinfo Lite")).toContainText("Fixture network");
-  expect(authorized).toBeTruthy();
-  expect(calls.map((x) => x.href)).toEqual([
-    "https://api.ipinfo.io/lite/8.8.8.8",
-  ]);
-  await expect(page.locator("body")).not.toContainText("fixture-session");
-  await checkStorage(page);
-  await button(page, "Clear All").click();
   await analyze(page, "8.8.8.8");
-  await expect(card(page, "IPinfo Lite")).toContainText("Token required");
-  await page.goto("./#settings");
-  await expect(page.getByLabel("IPinfo Lite token")).toHaveValue("");
-  expect(calls).toHaveLength(1);
+  await expect(page.locator(".reportLinks a")).toHaveCount(3);
+  await expect(page.locator("body")).not.toContainText(
+    /API key|IPinfo Lite|token required/i,
+  );
+  await button(page, "Clear All").click();
+  await expect(field(page)).toHaveValue("");
+  expect(calls).toHaveLength(0);
   await checkStorage(page);
 });
 test("Keyless IP shows independent attribution, blocklist evidence, PTR and quota status", async ({
@@ -270,15 +261,17 @@ test("Keyless IP shows independent attribution, blocklist evidence, PTR and quot
           Answer: [{ type: 12, data: "fixture.example.org." }],
         },
       });
-    if (u.hostname === "raw.githubusercontent.com")
-      return r.fulfill({
-        headers,
-        body:
-          "# IPsum Threat Intelligence Feed\n# Last update: " +
-          new Date().toUTCString() +
-          "\n8.8.8.8\t2\n",
-      });
     return r.abort();
+  });
+  let feedLoads = 0;
+  await page.route(baseURL + "network/ipsum.txt", async (r) => {
+    feedLoads++;
+    await r.fulfill({
+      body:
+        "# IPsum Threat Intelligence Feed\n# Last update: " +
+        new Date().toUTCString() +
+        "\n8.8.8.8\t2\n",
+    });
   });
   await page.goto("./#intelligence");
   await field(page).fill("8.8.8.8");
@@ -295,10 +288,19 @@ test("Keyless IP shows independent attribution, blocklist evidence, PTR and quot
   await expect(
     page.getByText(/Sources disagree on country/).first(),
   ).toBeVisible();
-  expect(calls).toHaveLength(3);
-  expect(
-    calls.find((u) => u.hostname === "raw.githubusercontent.com")?.href,
-  ).not.toContain("8.8.8.8");
+  expect(calls.map((x) => x.hostname).sort()).toEqual([
+    "dns.google",
+    "get.geojs.io",
+  ]);
+  expect(feedLoads).toBe(1);
+  await expect(page.locator(".reportLinks a")).toHaveText([
+    "VirusTotal",
+    "IPinfo",
+    "AbuseIPDB",
+  ]);
+  await expect(page.locator("body")).not.toContainText(
+    /API key|IPinfo Lite|token required/i,
+  );
   await checkStorage(page);
 });
 test("Existing provider reports render locally with no lookups and no active content", async ({

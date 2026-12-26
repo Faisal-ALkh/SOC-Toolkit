@@ -139,6 +139,9 @@ export async function network(
     if (!hit) continue;
     if (t.kind === "country" && hit.label !== "ZZ") {
       result["country code"] = hit.label;
+      result.Flag = String.fromCodePoint(
+        ...Array.from(hit.label, (letter) => 127397 + letter.charCodeAt(0)),
+      );
       result.country =
         new Intl.DisplayNames(["en"], { type: "region" }).of(hit.label) ||
         hit.label;

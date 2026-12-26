@@ -41,15 +41,14 @@ function Facts({ data }: { data: Evidence }) {
 
 function Overview({ cards }: { cards: Card[] }) {
   const get = (name: string) => cards.find((x) => x.name === name);
-  const location = [get("GeoJS"), get("IPinfo Lite"), get("DB-IP Lite")].find(
+  const location = [get("GeoJS"), get("DB-IP Lite")].find(
     (x) => x?.data?.country,
   );
-  const owner = [get("DB-IP Lite"), get("IPinfo Lite"), get("GeoJS")].find(
-    (x) => x?.data?.asn,
-  );
+  const owner = [get("DB-IP Lite"), get("GeoJS")].find((x) => x?.data?.asn);
   const feed = get("IPsum");
   const geo = location?.data;
   const block = feed?.data;
+  if (!cards.some((x) => x.time || x.status === "Loading")) return null;
   return (
     <div className="intelOverview" aria-live="polite">
       {owner && (
@@ -137,35 +136,20 @@ function Source({ card: x }: { card: Card }) {
       {x.name === "Reverse DNS" && x.status === "No records" && (
         <p>No PTR record returned.</p>
       )}
-      {x.name === "IPinfo Lite" && x.status.includes("Token") && (
-        <p>Optional enrichment. Other enabled checks run without a key.</p>
-      )}
-      {manual && x.name.startsWith("VirusTotal") && (
-        <p>
-          Public API usage restrictions apply. No engine verdict was retrieved.
-        </p>
-      )}
-      {manual && x.name === "AbuseIPDB" && (
-        <p>
-          Browser access is restricted. No abuse confidence score was retrieved.
-        </p>
-      )}
       {x.data && <Facts data={x.data} />}
       {x.link && (
         <a href={x.link} rel="noreferrer noopener" target="_blank">
           {x.name === "DB-IP Lite"
             ? "IP Geolocation by DB-IP"
-            : x.name === "IPinfo Lite"
-              ? "IP data by IPinfo"
-              : x.name === "VirusTotal · URL"
-                ? "Provider search"
-                : x.name === "CIRCL hashlookup"
-                  ? "Check known file"
-                  : x.name === "IPsum"
-                    ? "Feed source"
-                    : x.name === "GeoJS" || x.name === "Reverse DNS"
-                      ? "Open record"
-                      : "Open report"}{" "}
+            : x.name === "VirusTotal · URL"
+              ? "Provider search"
+              : x.name === "CIRCL hashlookup"
+                ? "Check known file"
+                : x.name === "IPsum"
+                  ? "Feed source"
+                  : x.name === "GeoJS" || x.name === "Reverse DNS"
+                    ? "Open record"
+                    : "Open report"}{" "}
           <ExternalLink />
         </a>
       )}
@@ -183,12 +167,10 @@ function Source({ card: x }: { card: Card }) {
 }
 export function Intel({
   c,
-  token,
   send,
   reset,
 }: {
   c: Config;
-  token: string;
   send: (x: string) => void;
   reset: () => void;
 }) {
@@ -265,7 +247,7 @@ export function Intel({
     const ctrl = new AbortController();
     ref.current = ctrl;
     setRow(x);
-    const plans = plan(x, c, token, scope === "Full public URL");
+    const plans = plan(x, c, scope === "Full public URL");
     setCards(plans.map(({ name, status, link }) => ({ name, status, link })));
     plans.forEach((p, i) => {
       if (p.get)
@@ -296,6 +278,17 @@ export function Intel({
       " · Sensitive details omitted" +
       report.slice(report.indexOf("\n"))
     : report;
+  const links = cards.filter(
+    (x) =>
+      [
+        "VirusTotal",
+        "IPinfo",
+        "AbuseIPDB",
+        "VirusTotal · file",
+        "VirusTotal · domain",
+      ].includes(x.name) && x.link,
+  );
+  const checks = cards.filter((x) => !links.includes(x));
   return (
     <>
       <section>
@@ -379,9 +372,13 @@ export function Intel({
         <>
           <section>
             <h2>Investigation summary</h2>
-            {row.type.startsWith("IP") && !attached && (
-              <Overview cards={cards} />
-            )}
+            {row.type.startsWith("IP") &&
+              !attached &&
+              (row.scope === "Public" && checks.length === 0 ? (
+                <p>IP checks are disabled in Settings.</p>
+              ) : (
+                <Overview cards={cards} />
+              ))}
             {row.type.startsWith("IP") &&
             !attached &&
             row.scope === "Public" ? (
@@ -462,24 +459,35 @@ export function Intel({
             </div>
           </section>
           {attached && <ReportDetails details={attached.details} />}
-          <h2>
-            <Layers /> Sources
-          </h2>
-          <div className="sources" aria-live="polite">
-            {[...cards]
-              .sort(
-                (a, b) =>
-                  Number(
-                    ["VirusTotal", "IPinfo Lite", "AbuseIPDB"].includes(a.name),
-                  ) -
-                  Number(
-                    ["VirusTotal", "IPinfo Lite", "AbuseIPDB"].includes(b.name),
-                  ),
-              )
-              .map((x) => (
-                <Source key={x.name} card={x} />
-              ))}
-          </div>
+          {checks.length > 0 && (
+            <>
+              <h2>
+                <Layers /> Sources
+              </h2>
+              <div className="sources" aria-live="polite">
+                {checks.map((x) => (
+                  <Source key={x.name} card={x} />
+                ))}
+              </div>
+            </>
+          )}
+          {links.length > 0 && (
+            <section className="reportLinks">
+              <h3>External reports</h3>
+              <div className="row">
+                {links.map((x) => (
+                  <a
+                    key={x.name}
+                    href={x.link}
+                    rel="noreferrer noopener"
+                    target="_blank"
+                  >
+                    {x.name.split(" · ")[0]} <ExternalLink />
+                  </a>
+                ))}
+              </div>
+            </section>
+          )}
         </>
       )}
     </>

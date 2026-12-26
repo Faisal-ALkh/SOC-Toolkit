@@ -6,6 +6,8 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: "37 5 * * *"
 
 permissions:
   contents: read
@@ -25,7 +27,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm test
-      - name: Prepare local DB-IP Lite ranges
+      - name: Prepare DB-IP Lite ranges and IPsum snapshot
         run: npm run network-data
       - name: Type-check and build
         run: npm run build

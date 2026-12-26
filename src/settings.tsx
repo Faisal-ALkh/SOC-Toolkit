@@ -232,12 +232,8 @@ export function Table({ c, patch }: Props) {
 export function Settings({
   c,
   patch,
-  token,
-  setToken,
   clear,
 }: Props & {
-  token: string;
-  setToken: (s: string) => void;
   clear: () => void;
 }) {
   const [status, setStatus] = useState("");
@@ -320,31 +316,13 @@ export function Settings({
             value={c.rdap}
             set={(rdap) => patch({ rdap })}
           />
-          <Toggle
-            label="IPinfo Lite"
-            value={c.lite}
-            set={(lite) => patch({ lite })}
-          />
         </div>
-        <label>
-          IPinfo Lite token
-          <input
-            type="password"
-            autoComplete="off"
-            value={token}
-            onChange={(e) => setToken(e.target.value.trim())}
-          />
-        </label>
-        <p>
-          Only IPinfo requires a token. VirusTotal and AbuseIPDB support links
-          and supplied reports.
-        </p>
       </section>
       <section>
         <h2>Preferences</h2>
         <p>
           Save or export workspace defaults and provider switches. Index, field
-          names, table presets, threshold and token last for this session only.
+          names, table presets and threshold last for this session only.
         </p>
         <div className="row">
           <button
@@ -389,7 +367,6 @@ export function Settings({
           <button
             onClick={() => {
               patch(defaults);
-              setToken("");
               try {
                 localStorage.removeItem("soc.preferences");
                 setStatus("Settings reset");

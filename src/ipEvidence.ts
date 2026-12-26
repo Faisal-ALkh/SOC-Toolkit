@@ -2,7 +2,7 @@ import ip from "ipaddr.js";
 import type { Evidence } from "./providers";
 
 export const feedUrl =
-  "https://raw.githubusercontent.com/stamparm/ipsum/master/ipsum.txt";
+  (import.meta.env?.BASE_URL ?? "/SOC-Toolkit/") + "network/ipsum.txt";
 export function reverseName(v: string) {
   const bytes = ip.parse(v).toByteArray();
   if (bytes.length === 4) return bytes.reverse().join(".") + ".in-addr.arpa";

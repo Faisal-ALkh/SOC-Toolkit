@@ -711,10 +711,28 @@ dt {
   .sources {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .sources:has(.source:nth-child(7):last-child) .source:nth-child(4) {
+  .sources:has(.source:nth-child(4):last-child) .source:nth-child(4) {
     grid-column: 1/-1;
   }
-  .sources:has(.source:nth-child(7):last-child) .source:nth-child(4) dl > div {
+  .sources:has(.source:nth-child(4):last-child) .source:nth-child(4) dl > div {
     grid-template-columns: 140px 1fr;
   }
+}
+
+.reportLinks {
+  margin-top: 14px;
+  padding: 16px 18px;
+}
+.reportLinks h3,
+.reportLinks .row {
+  margin: 0;
+}
+.reportLinks .row {
+  margin-top: 10px;
+  gap: 16px;
+}
+.reportLinks a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }

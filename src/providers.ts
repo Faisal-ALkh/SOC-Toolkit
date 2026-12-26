@@ -64,14 +64,14 @@ export function inspect(row: Row) {
   if (/^(SHA|MD5)/.test(row.type)) data["Digital signature"] = "Unknown";
   return data;
 }
-async function readText(url: string, signal: AbortSignal, token = "") {
+async function readText(url: string, signal: AbortSignal) {
   const r = await fetch(url, {
     signal,
     credentials: "omit",
     referrerPolicy: "no-referrer",
-    cache: "no-store",
+    cache: url === feedUrl ? "no-cache" : "no-store",
     redirect: "error",
-    headers: token ? { Authorization: "Bearer " + token } : {},
+    mode: url === feedUrl ? "same-origin" : "cors",
   });
   if (!r.ok)
     throw Error(
@@ -98,48 +98,9 @@ async function readText(url: string, signal: AbortSignal, token = "") {
   }
   return s + decoder.decode();
 }
-async function read(url: string, signal: AbortSignal, token = "") {
-  const text = await readText(url, signal, token);
+async function read(url: string, signal: AbortSignal) {
+  const text = await readText(url, signal);
   return text ? JSON.parse(text) : {};
-}
-export function ipinfo(d: any) {
-  const out: Evidence = {};
-  for (const key of [
-    "country",
-    "country_code",
-    "continent",
-    "continent_code",
-    "asn",
-    "as_name",
-    "as_domain",
-    "region",
-    "city",
-    "hostname",
-    "anycast",
-    "loc",
-    "postal",
-    "timezone",
-    "accuracy_radius",
-    "org",
-    "network",
-    "isp",
-    "hosting",
-    "vpn",
-    "proxy",
-    "tor",
-    "alternate_locations",
-  ]) {
-    if (d[key] != null)
-      out[key.replaceAll("_", " ")] =
-        typeof d[key] === "object" ? JSON.stringify(d[key]) : String(d[key]);
-  }
-  if (/^[A-Z]{2}$/.test(d.country_code))
-    out.Flag = String.fromCodePoint(
-      ...Array.from(String(d.country_code), (x) => 127397 + x.charCodeAt(0)),
-    );
-  if (d.anycast === true)
-    out.Anycast = "Confirmed. One address may serve multiple locations.";
-  return out;
 }
 export function registration(d: any) {
   const out: Evidence = {};
@@ -206,7 +167,7 @@ export function eligible(row: Row) {
       )
   );
 }
-export function plan(row: Row, c: Config, token: string, full = false) {
+export function plan(row: Row, c: Config, full = false) {
   const plans: Plan[] = [];
   if (["Email", "Invalid"].includes(row.type)) return plans;
   const host = row.host ? classify(row.host) : row,
@@ -214,14 +175,14 @@ export function plan(row: Row, c: Config, token: string, full = false) {
   const report = (
     name: string,
     link?: string,
-    status = "Open provider report",
+    status = "External report only",
   ) => plans.push({ name, link, status });
   if (row.type === "SHA-512") {
     report("VirusTotal", undefined, "Unsupported SHA-512");
     return plans;
   }
   if (/^(SHA|MD5)/.test(row.type)) {
-    report("VirusTotal · file", vt + "file/" + v, "Open file report");
+    report("VirusTotal · file", vt + "file/" + v);
     report(
       "CIRCL hashlookup",
       "https://hashlookup.circl.lu/lookup/" +
@@ -246,28 +207,8 @@ export function plan(row: Row, c: Config, token: string, full = false) {
     );
   if (host.type.startsWith("IP")) {
     report("VirusTotal", vt + "ip-address/" + v);
-    const link = "https://ipinfo.io/" + v;
-    plans.push({
-      name: "IPinfo Lite",
-      link,
-      status: !c.lite
-        ? "Disabled"
-        : !token
-          ? "Token required in Settings"
-          : "Loading",
-      get:
-        c.lite && token
-          ? async (signal) =>
-              ipinfo(
-                await read("https://api.ipinfo.io/lite/" + v, signal, token),
-              )
-          : undefined,
-    });
-    report(
-      "AbuseIPDB",
-      "https://www.abuseipdb.com/check/" + v,
-      "Open abuse report",
-    );
+    report("IPinfo", "https://ipinfo.io/" + v);
+    report("AbuseIPDB", "https://www.abuseipdb.com/check/" + v);
     if (c.geo) {
       const url = "https://get.geojs.io/v1/ip/geo/" + v + ".json";
       plans.push({
@@ -466,7 +407,7 @@ export function summary(row: Row, cards: Card[]) {
     lines.push(
       cards.some((x) => x.name === "IPsum")
         ? "Blocklist evidence unavailable."
-        : "No inline reputation verdict. See available sources below.",
+        : "Reputation unconfirmed.",
     );
   if (cards.some((x) => x.data?.["List check"]))
     lines.push("A blocklist check alone cannot establish safety.");

@@ -91,7 +91,6 @@ function App() {
     [small, collapse] = useState(false),
     [mobile, menu] = useState(false),
     [c, setC] = useState(load),
-    [token, setToken] = useState(""),
     [seed, setSeed] = useState(""),
     [keys, setKeys] = useState([0, 0, 0, 0, 0, 0]);
   const p = pages[page],
@@ -138,7 +137,6 @@ function App() {
   function reset(i: number) {
     setKeys((a) => a.map((v, j) => (j === i ? v + 1 : v)));
     if (i === 1) setSeed("");
-    if (i === 2) setToken("");
   }
   function send(v: string) {
     reset(1);
@@ -146,7 +144,6 @@ function App() {
     location.hash = "sweep";
   }
   function clear() {
-    setToken("");
     setSeed("");
     setC(load());
     setKeys((a) => a.map((v) => v + 1));
@@ -357,26 +354,13 @@ function App() {
             />
           </div>
           <div hidden={page !== 2}>
-            <Intel
-              key={keys[2]}
-              c={c}
-              token={token}
-              send={send}
-              reset={() => reset(2)}
-            />
+            <Intel key={keys[2]} c={c} send={send} reset={() => reset(2)} />
           </div>
           <div hidden={page !== 3}>
             <Decoder key={keys[3]} c={c} send={send} reset={() => reset(3)} />
           </div>
           {page === 4 && (
-            <Settings
-              key={keys[4]}
-              c={c}
-              patch={patch}
-              token={token}
-              setToken={setToken}
-              clear={clear}
-            />
+            <Settings key={keys[4]} c={c} patch={patch} clear={clear} />
           )}
           {page === 5 && (
             <section>

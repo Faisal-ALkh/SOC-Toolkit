@@ -43,7 +43,6 @@ export const defaults = {
   layout: "Formatted",
   dns: true,
   rdap: true,
-  lite: true,
   geo: true,
   database: true,
   ipsum: true,
@@ -113,7 +112,6 @@ export function preferences(c: Config) {
     layout,
     dns,
     rdap,
-    lite,
     geo,
     database,
     ipsum,
@@ -128,7 +126,6 @@ export function preferences(c: Config) {
     layout,
     dns,
     rdap,
-    lite,
     geo,
     database,
     ipsum,
@@ -141,6 +138,8 @@ export function validate(s: string) {
     throw Error("Invalid settings");
   // Older preferences used this value to disable time filters. Sweeps now always start untimed.
   if (obj.range === "Unrestricted") obj.range = defaults.range;
+  // Ignore the retired provider switch in previously saved preferences.
+  if (typeof obj.lite === "boolean") delete obj.lite;
   for (const [k, v] of Object.entries(obj)) {
     const list = choices[k as keyof typeof choices];
     if (
@@ -148,7 +147,7 @@ export function validate(s: string) {
         ? list.includes(String(v)) && typeof v === "string"
         : k === "count"
           ? Number.isInteger(v) && Number(v) >= 1 && Number(v) <= 10
-          : ["dns", "rdap", "lite", "geo", "database", "ipsum"].includes(k) &&
+          : ["dns", "rdap", "geo", "database", "ipsum"].includes(k) &&
             typeof v === "boolean")
     )
       throw Error("Invalid settings entry");

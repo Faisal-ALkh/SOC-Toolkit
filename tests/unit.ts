@@ -9,7 +9,6 @@ import {
   csv,
   defang,
   inspect,
-  ipinfo,
   lookup,
   plan,
   registration,
@@ -383,7 +382,7 @@ test("External eligibility rejects private, special, internal, and email inputs"
     "foo.internal.example.org",
     "user@example.org",
   ]) {
-    const cards = plan(classify(input), defaults, "fixture", true);
+    const cards = plan(classify(input), defaults, true);
     assert.equal(
       cards.some((x) => x.link || x.get),
       false,
@@ -395,17 +394,17 @@ test("File checks do not invent signatures or file reports", () => {
   const row = classify("a1bc".repeat(16));
   assert.equal(inspect(row)["Digital signature"], "Unknown");
   assert.equal(
-    plan(row, defaults, "")[0].link,
+    plan(row, defaults)[0].link,
     "https://www.virustotal.com/gui/file/" + row.value,
   );
-  const unsupported = plan(classify("ab12".repeat(32)), defaults, "");
+  const unsupported = plan(classify("ab12".repeat(32)), defaults);
   assert.match(unsupported[0].status, /Unsupported/);
   assert.ok(!unsupported.some((x) => x.link || x.get));
 });
-test("IPv6 report links and Lite data keep provider attribution and uncertainty", () => {
+test("IPv6 report links and source data keep provider attribution and uncertainty", () => {
   const v = "2001:4860:4860::8888";
   const ip = classify(v),
-    p = plan(ip, defaults, "");
+    p = plan(ip, defaults);
   assert.deepEqual(
     p.slice(0, 3).map((x) => x.link),
     [
@@ -418,15 +417,7 @@ test("IPv6 report links and Lite data keep provider attribution and uncertainty"
     p.filter((x) => x.get).map((x) => x.name),
     ["GeoJS", "DB-IP Lite", "Reverse DNS"],
   );
-  const data = ipinfo({
-    country: "United States",
-    country_code: "US",
-    asn: "AS64512",
-  });
-  assert.equal(data.Flag, "🇺🇸");
-  assert.equal(data.city, undefined);
-  assert.equal(data.Anycast, undefined);
-  assert.match(ipinfo({ anycast: true }).Anycast, /multiple locations/);
+  const data = { country: "United States" };
   const result = summary(ip, [
     { name: "Fixture A", status: "Retrieved", data },
     { name: "Fixture B", status: "Retrieved", data: { country: "Canada" } },
@@ -463,7 +454,7 @@ test("Only eligible domains leave the client, concurrent DNS failure leaves RDAP
     assert.equal(o.cache, "no-store");
     assert.equal(o.referrerPolicy, "no-referrer");
     assert.equal(o.redirect, "error");
-    assert.deepEqual(o.headers, {});
+    assert.equal(o.headers, undefined);
     if (url.startsWith("https://dns.google/"))
       return new Response("", { status: 429 });
     return Response.json({ status: ["active"] });
@@ -472,7 +463,7 @@ test("Only eligible domains leave the client, concurrent DNS failure leaves RDAP
     "https://username:password@www.example.org/private?token=fixture#fragment";
   assert.equal(sensitive(input), true);
   assert.ok(defang(input).startsWith("hxxps://"));
-  const cards = plan(classify(input), defaults, "unused-token", true);
+  const cards = plan(classify(input), defaults, true);
   assert.equal(urls.length, 0);
   const results = await Promise.all(
     cards.filter((x) => x.get).map((x) => lookup(x, new AbortController())),
@@ -493,27 +484,44 @@ test("Only eligible domains leave the client, concurrent DNS failure leaves RDAP
   assert.ok(results.some((x) => x.data?.Status === "active"));
   assert.ok(results.every((x) => x.time));
 });
-test("Lite uses bearer header only and handles provider errors without echoing response bodies", async (t) => {
+test("Keyless checks never transmit credentials or echo response bodies", async (t) => {
   let status = 401;
+  const requests: Array<[string, RequestInit]> = [];
   t.mock.method(globalThis, "fetch", async (url: string, o: RequestInit) => {
-    assert.equal(url, "https://api.ipinfo.io/lite/8.8.8.8");
-    assert.deepEqual(o.headers, { Authorization: "Bearer fixture" });
+    requests.push([url, o]);
     return Response.json({ echo: "fixture" }, { status });
   });
-  const p = plan(classify("8.8.8.8"), defaults, "fixture").find((x) => x.get)!;
+  const p = plan(classify("8.8.8.8"), defaults).find(
+    (x) => x.name === "GeoJS",
+  )!;
   for (const [code, state] of [
     [401, "Authentication failed"],
     [403, "Authentication failed"],
     [404, "No report"],
     [429, "Quota exceeded"],
     [500, "Unavailable"],
-    [200, "No records"],
+    [200, "Unavailable"],
   ] as const) {
     status = code;
     const r = await lookup(p, new AbortController());
     assert.equal(r.status, state);
     assert.doesNotMatch(JSON.stringify(r), /fixture/);
   }
+  assert.equal(requests.length, 6);
+  for (const [url, opts] of requests) {
+    assert.equal(url, "https://get.geojs.io/v1/ip/geo/8.8.8.8.json");
+    assert.equal(opts.credentials, "omit");
+    assert.equal(opts.headers, undefined);
+  }
+});
+test("Old preferences migrate without keeping the retired provider option", () => {
+  const saved = preferences(
+    validate('{"lite":true,"theme":"Light","range":"Unrestricted"}'),
+  );
+  assert.equal(saved.theme, "Light");
+  assert.equal(saved.range, "24h");
+  assert.ok(!Object.hasOwn(saved, "lite"));
+  assert.throws(() => validate('{"lite":"credential"}'));
 });
 test("CSV protects formula-like cells and quotes data", () => {
   assert.equal(
@@ -592,7 +600,6 @@ test("Missing mappings can only be bypassed by a compatible general search", () 
 test("A disabled source never schedules a request, public input requires explicit lookup", () => {
   const c = {
     ...defaults,
-    lite: false,
     dns: false,
     rdap: false,
     geo: false,
@@ -604,7 +611,7 @@ test("A disabled source never schedules a request, public input requires explici
     "www.example.org",
     "https://www.example.org/About",
   ]) {
-    const plans = plan(classify(value), c, "fixture");
+    const plans = plan(classify(value), c);
     assert.ok(!plans.some((p) => p.get));
     assert.ok(!plans.some((p) => p.link?.includes("/About")));
   }
@@ -639,7 +646,7 @@ test("Provider planning blocks embedded private addresses, internal hosts, filen
     "secret-value.example.com",
     "https://[::1]:8443/",
   ]) {
-    const cards = plan(classify(raw), defaults, "fixture", true);
+    const cards = plan(classify(raw), defaults, true);
     assert.ok(
       cards.every((x) => !x.link && !x.get),
       raw,
