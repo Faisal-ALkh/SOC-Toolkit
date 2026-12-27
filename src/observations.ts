@@ -1,4 +1,4 @@
-import { feedKey, type FeedKind } from "./feedKey";
+import { feedKey, type FeedKind } from "./feedKey.ts";
 
 type Snapshot = { date: string; entries: Map<string, string> };
 const shared = new Map<FeedKind, { until: number; snapshot: Snapshot }>();

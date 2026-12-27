@@ -2,15 +2,23 @@
 import Papa from "papaparse";
 import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
-import { gzipSync } from "node:zlib";
+import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
+import { setTimeout as wait } from "node:timers/promises";
+import { parseObservations } from "../src/observations.ts";
+import { gzipSync, gunzipSync } from "node:zlib";
 import { feedKey } from "../src/feedKey.ts";
 const dest = new URL("../public/network/", import.meta.url);
 await mkdir(dest, { recursive: true });
-async function read(url, maxBytes) {
+// Allow a slower IPv4 connection to finish on dual-stack runners.
+setDefaultAutoSelectFamilyAttemptTimeout(4000);
+class TemporaryFailure extends Error {}
+async function download(url, maxBytes) {
   const r = await fetch(url, {
     redirect: "error",
     signal: AbortSignal.timeout(60000),
   });
+  if (r.status >= 500 || r.status === 408)
+    throw new TemporaryFailure("Publisher HTTP " + r.status);
   if (r.status !== 200 || !r.body) throw Error("Publisher HTTP " + r.status);
   const chunks = [];
   let n = 0;
@@ -20,11 +28,61 @@ async function read(url, maxBytes) {
     chunks.push(b);
   }
   return {
-    text: new TextDecoder("utf-8", { fatal: true }).decode(
-      Buffer.concat(chunks),
-    ),
+    bytes: Buffer.concat(chunks),
     modified: r.headers.get("last-modified"),
   };
+}
+async function read(url, maxBytes) {
+  const { bytes, modified } = await download(url, maxBytes);
+  return {
+    text: new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    modified,
+  };
+}
+async function currentPhishing() {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await read(
+        "https://phish.co.za/latest/phishing-links-ACTIVE.txt",
+        32 * 1024 * 1024,
+      );
+    } catch (error) {
+      const transient =
+        error instanceof TemporaryFailure ||
+        error.name === "TimeoutError" ||
+        [
+          "ENETUNREACH",
+          "ECONNRESET",
+          "EAI_AGAIN",
+          "ETIMEDOUT",
+          "UND_ERR_CONNECT_TIMEOUT",
+          "UND_ERR_SOCKET",
+        ].includes(error.cause?.code);
+      if (!transient) throw error;
+      if (attempt < 2) await wait(1500 * (attempt + 1));
+    }
+  }
+}
+async function previousPhishing(license) {
+  const base = "https://faisal-alkh.github.io/SOC-Toolkit/network/";
+  const priorLicense = await read(base + "phishing-LICENSE.txt", 25000);
+  if (priorLicense.text !== license)
+    throw Error("Previous phishing index license mismatch");
+  const { bytes } = await download(base + "phishing.idx", 12 * 1024 * 1024);
+  const text = gunzipSync(bytes, {
+    maxOutputLength: 24 * 1024 * 1024,
+  }).toString("utf8");
+  const snapshot = parseObservations("phishing", text);
+  if (
+    snapshot.entries.size < 10000 ||
+    Date.now() - Date.parse(snapshot.date) > 48 * 3600000
+  )
+    throw Error("Previous phishing index incomplete or too old");
+  console.warn(
+    "Publisher temporarily unavailable. Keeping validated phishing index dated",
+    snapshot.date,
+  );
+  await writeFile(new URL("phishing.idx", dest), bytes);
 }
 const digest = (key) => createHash("sha256").update(key).digest("base64");
 async function emit(kind, date, records) {
@@ -62,17 +120,16 @@ async function phishing() {
     !license.includes("Permission is hereby granted")
   )
     throw Error("Review phishing database license");
-  const { text, modified } = await read(
-    "https://phish.co.za/latest/phishing-links-ACTIVE.txt",
-    32 * 1024 * 1024,
-  );
+  const current = await currentPhishing();
+  await writeFile(new URL("phishing-LICENSE.txt", dest), license);
+  if (!current) return previousPhishing(license);
+  const { text, modified } = current;
   const records = new Map();
   for (const line of text.split(/\r?\n/)) {
     const key = feedKey("phishing", line.trim());
     if (key) records.set(digest(key), "");
   }
   if (records.size < 10000) throw Error("Invalid phishing feed");
-  await writeFile(new URL("phishing-LICENSE.txt", dest), license);
   await emit("phishing", Date.parse(modified || "") || Date.now(), records);
 }
 async function community() {
