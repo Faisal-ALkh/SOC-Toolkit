@@ -312,6 +312,21 @@ export function Settings({
             set={(ipsum) => patch({ ipsum })}
           />
           <Toggle
+            label="Domain lists"
+            value={c.domainLists}
+            set={(domainLists) => patch({ domainLists })}
+          />
+          <Toggle
+            label="Full URL lists"
+            value={c.urlLists}
+            set={(urlLists) => patch({ urlLists })}
+          />
+          <Toggle
+            label="File hash lists"
+            value={c.hashLists}
+            set={(hashLists) => patch({ hashLists })}
+          />
+          <Toggle
             label="Google Public DNS"
             value={c.dns}
             set={(dns) => patch({ dns })}

@@ -1,6 +1,9 @@
 import { geoInfo, reverseName, feedUrl, feedResult } from "./ipEvidence";
 import { snapshotUrl, snapshotResult } from "./reputation";
 import { ipinfoLookup } from "./ipinfo";
+import { domainEvidence } from "./domains";
+import { hashEvidence } from "./hashes";
+import { observation } from "./observations";
 import { network } from "./network";
 import { parse } from "tldts";
 import { classify, type Row } from "./ioc";
@@ -180,12 +183,27 @@ export function plan(row: Row, c: Config, full = false) {
     link?: string,
     status = "External report only",
   ) => plans.push({ name, link, status });
+  function check(name: string, link: string, get: NonNullable<Plan["get"]>) {
+    plans.push({ name, link, get, status: "Loading" });
+  }
+  const tweet = (kind: "url" | "domain" | "file", key: string) =>
+    check(
+      "TweetFeed · " + (kind === "url" ? "URL" : kind),
+      "https://github.com/0xDanielLopez/TweetFeed",
+      (signal) => observation(kind, key, signal),
+    );
   if (row.type === "SHA-512") {
     report("VirusTotal", undefined, "Unsupported SHA-512");
     return plans;
   }
   if (/^(SHA|MD5)/.test(row.type)) {
     report("VirusTotal · file", vt + "file/" + v);
+    if (c.hashLists) {
+      check("ESET Research", "https://github.com/eset/malware-ioc", (signal) =>
+        hashEvidence(v, signal),
+      );
+      if (row.type !== "SHA-1") tweet("file", v);
+    }
     report(
       "CIRCL hashlookup",
       "https://hashlookup.circl.lu/lookup/" +
@@ -200,14 +218,23 @@ export function plan(row: Row, c: Config, full = false) {
     report("External reports", undefined, "Ineligible address or name");
     return plans;
   }
-  if (row.type === "URL" && full)
-    report(
-      "VirusTotal · URL",
-      sensitive(row.value) ? undefined : vt + "home/search",
-      sensitive(row.value)
-        ? "Sensitive URL held locally"
-        : "Manual URL search only · existing report unavailable",
-    );
+  if (row.type === "URL" && full) {
+    if (sensitive(row.value))
+      report("Full URL", undefined, "Sensitive URL · hostname checks only");
+    else {
+      if (!c.urlLists)
+        report("Full URL", undefined, "Full URL lists disabled in Settings");
+      if (c.urlLists) {
+        check(
+          "Phishing.Database",
+          "https://github.com/Phishing-Database/Phishing.Database",
+          (signal) => observation("phishing", row.value, signal),
+        );
+        tweet("url", row.value);
+      }
+      report("VirusTotal · URL", vt + "home/search", "Manual URL search only");
+    }
+  }
   if (host.type.startsWith("IP")) {
     report("VirusTotal", vt + "ip-address/" + v);
     report("IPinfo", "https://ipinfo.io/" + v);
@@ -281,6 +308,14 @@ export function plan(row: Row, c: Config, full = false) {
     const d = parse(v),
       apex = d.domain!;
     report("VirusTotal · domain", vt + "domain/" + v);
+    if (c.domainLists) {
+      check(
+        "HaGeZi TIF Mini",
+        "https://github.com/hagezi/dns-blocklists",
+        (signal) => domainEvidence(v, signal),
+      );
+      tweet("domain", v);
+    }
     const base = registries[d.publicSuffix!],
       url = base && base + "domain/" + apex;
     plans.push({
@@ -344,7 +379,10 @@ export async function lookup(
       "IPsum",
       "CINS Army",
       "Feodo Tracker",
-    ].includes(name)
+      "HaGeZi TIF Mini",
+      "ESET Research",
+      "Phishing.Database",
+    ].includes(name) || name.startsWith("TweetFeed")
       ? 30000
       : 10000,
   );
@@ -381,6 +419,13 @@ export function summary(row: Row, cards: Card[]) {
       row.type +
       (row.scope ? " · " + row.scope : ""),
   ];
+  if (row.type === "URL" && !supplied.length)
+    lines.push(
+      cards.some((x) => x.name === "Phishing.Database")
+        ? "Full URL results and host results are separate."
+        : cards.find((x) => x.name === "Full URL")?.status ||
+            "No full URL check requested.",
+    );
   const results = cards.filter((x) => x.data && Object.keys(x.data).length);
   const fields = [
     "city",
@@ -395,6 +440,11 @@ export function summary(row: Row, cards: Card[]) {
     "A",
     "AAAA",
     "List check",
+    "Match scope",
+    "Source date",
+    "Last reported",
+    "Reported tags",
+    "Matched domain",
     "Feed updated",
     "Freshness",
     "Malware",
@@ -416,6 +466,10 @@ export function summary(row: Row, cards: Card[]) {
           facts.map(([k, v]) => k + " " + String(v).slice(0, 120)).join(" · "),
       );
   }
+  for (const card of cards.filter((x) =>
+    ["Unavailable", "Timeout", "No records"].includes(x.status),
+  ))
+    lines.push(card.name + " — " + card.status);
   for (const card of supplied) lines.push(card.name + " — " + card.status);
   for (const k of ["country", "city", "region", "asn"]) {
     const unique = new Set(

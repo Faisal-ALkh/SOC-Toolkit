@@ -528,3 +528,17 @@ https://cinsscore.com/list/ci-badguys.txt
 Feodo Tracker, abuse.ch (https://feodotracker.abuse.ch/blocklist/)
 Historical IP address, malware and observation fields extracted from public JSON.
 CC0, https://abuse.ch/terms-of-use/
+
+HaGeZi TIF Mini, https://github.com/hagezi/dns-blocklists
+Original domain list under GPL-3.0. See network/hagezi-LICENSE.txt.
+
+ESET Research, https://github.com/eset/malware-ioc
+Sample digests extracted under BSD-2-Clause. See network/eset-LICENSE.txt.
+
+Phishing.Database Contributors, https://github.com/Phishing-Database/Phishing.Database
+Index derived from https://phish.co.za/latest/phishing-links-ACTIVE.txt
+MIT license and copyright notice in network/phishing-LICENSE.txt.
+
+TweetFeed, https://github.com/0xDanielLopez/TweetFeed
+Indexes derived from year.csv under CC0 1.0.
+https://creativecommons.org/publicdomain/zero/1.0/

@@ -469,3 +469,81 @@ test("Three local reports match one IP, reject mixed identities and export only 
   expect(network).toEqual([]);
   await checkStorage(page);
 });
+
+test("Full address and domain list results are separate even when one list fails", async ({
+  page,
+}) => {
+  const { gzipSync } = await import("node:zlib");
+  const { createHash } = await import("node:crypto");
+  const url = "https://example.org/Example";
+  const paths: string[] = [];
+  const calls = await intercept(page);
+  await page.route(baseURL + "network/**", async (route) => {
+    const path = new URL(route.request().url()).pathname.split("/").at(-1)!;
+    paths.push(path);
+    if (path === "url.idx")
+      return route.fulfill({ status: 503, body: "unavailable" });
+    if (path === "phishing.idx") {
+      const id = createHash("sha256").update(url).digest("base64");
+      const header = JSON.stringify({
+        version: 1,
+        kind: "phishing",
+        date: new Date().toISOString(),
+        count: 1,
+      });
+      return route.fulfill({ body: gzipSync(header + "\n" + id + "\n") });
+    }
+    await route.continue();
+  });
+  await page.goto("./#settings");
+  for (const label of ["Google Public DNS", "Registry RDAP"])
+    await page.getByLabel(label, { exact: true }).uncheck();
+  await page.goto("./#intelligence");
+  await field(page).fill(url);
+  expect(paths).toEqual([]);
+  await button(page, "Analyze").click();
+  await expect(card(page, "HaGeZi TIF Mini")).toContainText(/Source date/i, {
+    timeout: 30000,
+  });
+  await expect(card(page, "TweetFeed · domain")).toContainText(/Source date/i, {
+    timeout: 30000,
+  });
+  await expect(card(page, "Phishing.Database")).toHaveCount(0);
+  await page
+    .getByLabel("URL scope", { exact: true })
+    .selectOption("Full public URL");
+  await button(page, "Analyze").click();
+  await expect(card(page, "Phishing.Database")).toContainText(
+    "Exact URL listed for phishing",
+  );
+  await expect(card(page, "TweetFeed · URL")).toContainText("Unavailable");
+  await expect(page.locator(".finding.listed")).toHaveCount(1);
+  await field(page).fill(url.toLowerCase());
+  await page
+    .getByLabel("URL scope", { exact: true })
+    .selectOption("Full public URL");
+  await button(page, "Analyze").click();
+  await expect(card(page, "Phishing.Database")).toContainText("No match");
+  await analyze(page, "ab12".repeat(10));
+  await expect(card(page, "ESET Research")).toContainText("SHA-1", {
+    timeout: 30000,
+  });
+  await expect(card(page, "TweetFeed · file")).toHaveCount(0);
+  await analyze(page, "ff12".repeat(8));
+  await expect(card(page, "TweetFeed · file")).toContainText(/Source date/i, {
+    timeout: 30000,
+  });
+  await expect(card(page, "ESET Research")).toContainText("MD5", {
+    timeout: 30000,
+  });
+  expect([...new Set(paths)].sort()).toEqual([
+    "domain.idx",
+    "file.idx",
+    "hashes.json",
+    "phishing.idx",
+    "tif.mini-onlydomains.txt",
+    "url.idx",
+  ]);
+  expect(calls).toEqual([]);
+  await checkStorage(page);
+});

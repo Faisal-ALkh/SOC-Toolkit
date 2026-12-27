@@ -44,7 +44,7 @@ const pages = [
     title: "IOC Intelligence",
     icon: SearchCode,
     description:
-      "Inspect an indicator and check available DNS, registration and network records.",
+      "Check IPs, domains, URLs and file hashes against public threat feeds and network records.",
     tags: ["IP", "Domain", "URL", "Hash"],
   },
   {

@@ -47,6 +47,9 @@ export const defaults = {
   database: true,
   ipinfo: true,
   ipsum: true,
+  domainLists: true,
+  urlLists: true,
+  hashLists: true,
   index: "*",
   stamp: "@timestamp",
   threshold: 10000,
@@ -117,6 +120,9 @@ export function preferences(c: Config) {
     database,
     ipinfo,
     ipsum,
+    domainLists,
+    urlLists,
+    hashLists,
   } = c;
   return {
     theme,
@@ -132,6 +138,9 @@ export function preferences(c: Config) {
     database,
     ipinfo,
     ipsum,
+    domainLists,
+    urlLists,
+    hashLists,
   };
 }
 export function validate(s: string) {
@@ -150,8 +159,17 @@ export function validate(s: string) {
         ? list.includes(String(v)) && typeof v === "string"
         : k === "count"
           ? Number.isInteger(v) && Number(v) >= 1 && Number(v) <= 10
-          : ["dns", "rdap", "geo", "database", "ipinfo", "ipsum"].includes(k) &&
-            typeof v === "boolean")
+          : [
+              "dns",
+              "rdap",
+              "geo",
+              "database",
+              "ipinfo",
+              "ipsum",
+              "domainLists",
+              "urlLists",
+              "hashLists",
+            ].includes(k) && typeof v === "boolean")
     )
       throw Error("Invalid settings entry");
   }

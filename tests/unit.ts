@@ -463,7 +463,11 @@ test("Only eligible domains leave the client, concurrent DNS failure leaves RDAP
     "https://username:password@www.example.org/private?token=fixture#fragment";
   assert.equal(sensitive(input), true);
   assert.ok(defang(input).startsWith("hxxps://"));
-  const cards = plan(classify(input), defaults, true);
+  const cards = plan(
+    classify(input),
+    { ...defaults, domainLists: false },
+    true,
+  );
   assert.equal(urls.length, 0);
   const results = await Promise.all(
     cards.filter((x) => x.get).map((x) => lookup(x, new AbortController())),
@@ -604,6 +608,9 @@ test("A disabled source never schedules a request, public input requires explici
     rdap: false,
     geo: false,
     database: false,
+    domainLists: false,
+    urlLists: false,
+    hashLists: false,
     ipinfo: false,
     ipsum: false,
   };

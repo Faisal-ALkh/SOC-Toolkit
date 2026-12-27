@@ -765,3 +765,26 @@ dt {
 .light .source.listed p.accent svg {
   color: #994700;
 }
+
+.finding {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  padding-block: 6px;
+  border-top: 1px solid var(--border);
+}
+.finding b {
+  font-size: 13px;
+}
+.finding span {
+  font-size: 13px;
+}
+.finding.listed span {
+  color: #ffbf71;
+  font-weight: 600;
+}
+.light .finding.listed span {
+  color: #994700;
+}

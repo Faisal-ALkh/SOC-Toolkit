@@ -105,6 +105,62 @@ function Overview({ cards }: { cards: Card[] }) {
     </div>
   );
 }
+const evidenceFeeds = [
+  "HaGeZi TIF Mini",
+  "ESET Research",
+  "Phishing.Database",
+  "TweetFeed · domain",
+  "TweetFeed · file",
+  "TweetFeed · URL",
+];
+const listed = (status: string) =>
+  /^(?:Listed|Historical botnet|Exact match|Exact URL listed|Domain listed|Parent domain listed)/.test(
+    status,
+  );
+
+function Findings({ cards }: { cards: Card[] }) {
+  const groups = [
+    ["Full URL", ["Phishing.Database", "TweetFeed · URL"]],
+    ["Domain", ["HaGeZi TIF Mini", "TweetFeed · domain"]],
+    ["File hash", ["ESET Research", "TweetFeed · file"]],
+  ] as const;
+  const active = groups
+    .map(([label, names]) => ({
+      label,
+      items: cards.filter((x) => names.some((n) => n === x.name)),
+    }))
+    .filter((g) => g.items.length);
+  if (!active.length) return null;
+  return (
+    <>
+      <div className="intelOverview" aria-live="polite">
+        {active.map(({ label, items }) => (
+          <div key={label}>
+            <small>
+              <ListChecks /> {label} reputation
+            </small>
+            {items.map((x) => (
+              <div
+                key={x.name}
+                className={"finding" + (listed(x.status) ? " listed" : "")}
+              >
+                <b>{x.name.split(" · ")[0]}</b>
+                <span>
+                  {x.status}
+                  {x.data?.Freshness ? " · Historical" : ""}
+                </span>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+      <p>
+        Each feed covers a different set of indicators. No match does not
+        establish safety.
+      </p>
+    </>
+  );
+}
 function Source({ card: x }: { card: Card }) {
   const manual =
     !x.name.includes("supplied report") &&
@@ -116,17 +172,13 @@ function Source({ card: x }: { card: Card }) {
       ? Clock
       : manual
         ? ExternalLink
-        : /^Listed|^Historical botnet/.test(x.status)
+        : listed(x.status)
           ? CircleAlert
           : x.data && Object.keys(x.data).length
             ? CircleCheck
             : CircleAlert;
   return (
-    <section
-      className={
-        /^Listed|^Historical botnet/.test(x.status) ? "source listed" : "source"
-      }
-    >
+    <section className={listed(x.status) ? "source listed" : "source"}>
       <h3>{x.name}</h3>
       <p className="accent">
         <Icon /> {x.status}
@@ -156,25 +208,17 @@ function Source({ card: x }: { card: Card }) {
             ? "IP Geolocation by DB-IP"
             : x.name.startsWith("IPinfo")
               ? "IP data by IPinfo"
-              : x.name === "VirusTotal · URL"
-                ? "Provider search"
-                : x.name === "CIRCL hashlookup"
-                  ? "Check known file"
-                  : ["IPsum", "CINS Army", "Feodo Tracker"].includes(x.name)
-                    ? "Feed source"
-                    : x.name === "GeoJS" || x.name === "Reverse DNS"
-                      ? "Open record"
-                      : "Open report"}{" "}
+              : [
+                    ...evidenceFeeds,
+                    "IPsum",
+                    "CINS Army",
+                    "Feodo Tracker",
+                  ].includes(x.name)
+                ? "Feed source"
+                : x.name === "GeoJS" || x.name === "Reverse DNS"
+                  ? "Open record"
+                  : "Open report"}{" "}
           <ExternalLink />
-        </a>
-      )}
-      {x.name === "CIRCL hashlookup" && (
-        <a
-          href="https://www.circl.lu/services/hashlookup/"
-          target="_blank"
-          rel="noopener noreferrer"
-        >
-          Data by CIRCL
         </a>
       )}
     </section>
@@ -326,6 +370,8 @@ export function Intel({
             "AbuseIPDB",
             "VirusTotal · file",
             "VirusTotal · domain",
+            "VirusTotal · URL",
+            "CIRCL hashlookup",
           ].includes(x.name) && x.link,
       );
   const checks = attached ? [] : cards.filter((x) => !links.includes(x));
@@ -383,6 +429,13 @@ export function Intel({
             Reset
           </button>
         </div>
+        {/^h(?:tt|xx)ps?(?::|\[:\])/i.test(value.trim()) && (
+          <p>
+            {scope === "Domain only"
+              ? "Select Full public URL to check the exact address against phishing lists."
+              : "Full URL matching runs in your browser. Sensitive URLs use hostname checks only."}
+          </p>
+        )}
         <details>
           <summary>View existing reports</summary>
           <p>
@@ -427,6 +480,14 @@ export function Intel({
         <>
           <section>
             <h2>Investigation summary</h2>
+            {!attached &&
+              checks.some((x) => evidenceFeeds.includes(x.name)) && (
+                <h3>
+                  {row.type} ·{" "}
+                  {restricted ? defang(indicator!) : defang(row.value)}
+                </h3>
+              )}
+            {!attached && <Findings cards={checks} />}
             {row.type.startsWith("IP") &&
               !attached &&
               (row.scope === "Public" && checks.length === 0 ? (
@@ -452,12 +513,29 @@ export function Intel({
                   <Code text={report} />
                 </details>
               </>
+            ) : !attached &&
+              checks.some((x) => evidenceFeeds.includes(x.name)) ? (
+              <details>
+                <summary>Investigation notes</summary>
+                <Code text={report} />
+              </details>
             ) : (
               <Code text={report} />
             )}
             {(!row.type.startsWith("IP") || row.scope !== "Public") && (
               <Facts data={info} />
             )}
+            {row.type === "URL" &&
+              !attached &&
+              cards.some(
+                (x) =>
+                  x.name === "Full URL" && x.status.startsWith("Sensitive"),
+              ) && (
+                <p>
+                  Full URL skipped because the address may contain sensitive
+                  information.
+                </p>
+              )}
             {row.type === "URL" && (
               <details>
                 <summary>Original value</summary>
@@ -543,7 +621,12 @@ export function Intel({
                     rel="noreferrer noopener"
                     target="_blank"
                   >
-                    {x.name.split(" · ")[0]} <ExternalLink />
+                    {x.name === "VirusTotal · URL"
+                      ? "VirusTotal search"
+                      : x.name === "VirusTotal · domain"
+                        ? "VirusTotal domain"
+                        : x.name.split(" · ")[0]}{" "}
+                    <ExternalLink />
                   </a>
                 ))}
               </div>
