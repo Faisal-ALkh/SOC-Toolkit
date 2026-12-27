@@ -1,12 +1,12 @@
 import { useMemo, useRef, useState } from "react";
 import { ArrowLeftRight, Expand, ScanLine, X, Play } from "lucide-react";
 import { clean, decode, encodings, hex } from "./codec";
-import { formats, type Config } from "./config";
+import { formats } from "./config";
 import type { Row } from "./ioc";
 import { Code, Clip, Save, Select, Toggle, useJob } from "./ui";
 
 type Result = ReturnType<typeof decode>;
-type Props = { c: Config; send: (v: string) => void; reset: () => void };
+type Props = { send: (v: string) => void; reset: () => void };
 
 const filters = [
   "Remove NUL",
@@ -29,7 +29,7 @@ function cleanView(text: string, flags: string[]) {
   );
 }
 
-export function Decoder({ c, send, reset }: Props) {
+export function Decoder({ send, reset }: Props) {
   const [input, setInput] = useState("");
   const [format, setFormat] = useState("");
   const [charset, setCharset] = useState("Auto");
@@ -44,7 +44,7 @@ export function Decoder({ c, send, reset }: Props) {
   const [iocs, setIocs] = useState<string[]>();
   const dialog = useRef<HTMLDialogElement>(null);
   const job = useJob();
-  const f = format || c.format;
+  const f = format || "Auto";
   const encoding = f.startsWith("Encode");
   const plain = f === "Plain text";
   const binary = !plain && !encoding && charset === "Binary";

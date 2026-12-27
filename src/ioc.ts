@@ -216,7 +216,8 @@ export function extract(text: string, mixed = false, format = "") {
         if (s[m.index - 1] === "'" && t.endsWith("'")) t = t.slice(0, -1);
         if (mixed && s[m.index - 1] === "(" && t.endsWith(")"))
           t = t.slice(0, -1);
-        add(t, line);
+        for (const url of t.split(/[,;](?=h(?:tt|xx)ps?(?::|\[:\])\/\/)/i))
+          add(url, line);
         continue;
       }
       if (mixed) {

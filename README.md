@@ -14,7 +14,7 @@ npm run network-data
 npm run dev
 ```
 
-Open the development server at `/SOC-Toolkit/`. Use a recent browser with Web Workers, `AbortSignal.any`, `AbortSignal.timeout` and `Intl.supportedValuesOf`. The app bundles Tailwind CSS, Inter, Lucide icons and the public suffix data in `tldts`. Vite development tooling is local. Deploy only the production build.
+Open the development server at `/SOC-Toolkit/`. Use a recent browser with Web Workers, `AbortSignal.any`, `AbortSignal.timeout` and `Intl.DateTimeFormat`. The app bundles Tailwind CSS, Inter, Lucide icons and the public suffix data in `tldts`. Vite development tooling is local. Deploy only the production build.
 
 ```sh
 npm run lint
@@ -31,43 +31,31 @@ On a clean Linux runner use `npx playwright install --with-deps chromium`. On Wi
 
 ## Generate and review a sweep
 
-1. Open **IOC Sweep Generator** with Alt+1. Paste one value per line for the least ambiguous input. For event text, enable **Mixed logs**. Supported local file extensions are TXT, LOG, CSV and JSON, up to 2,000,000 bytes. Use quoted CSV for fields containing commas. Valid URLs can themselves contain commas and semicolons.
-2. Choose **Extract IOCs**. Review original lines, counts, ambiguous candidates and exclusions before generating. Hash length and hexadecimal syntax do not establish that a file exists. A dotted number can be a version. Hostnames derived from emails and URLs require separate inclusion.
-3. Select a platform, direction and search mode. Choose **Fields** for mapped comparisons. **General** uses phrases whose behavior depends on tokenization and searchable fields. **Combined** includes both. Directional IP and subdomain searches still require field mappings to constrain their scope.
-4. Leave **Add time range** off to set time in your SIEM. Turn it on to embed the interval in SPL and KQL. Settings controls the initial preset only when enabled. Choose a batch count and optional size cap. Generate the queries, then copy each batch into the matching product. Combined downloads separate queries with blank lines. The length warning is advisory. Check the limits of the destination environment.
+1. Open **IOC Sweep Generator** with Alt+1. Paste all indicators into the same box, ideally one per line. Add more there and select **Extract IOCs** again. Enable **Mixed logs** for event text. Editing input clears previous results.
+2. Use the type buttons to restrict a search to IPv4, IPv6, domains or another detected type. **All** includes private addresses and internal domains. Check ambiguous values and individual selections in **Review indicators**.
+3. Select a SIEM and the number of searches, from 1 to 10. Splitting preserves order and distributes the selected indicators as evenly as possible. With fewer indicators than searches, only nonempty searches are produced.
+4. Leave **Add time range** off to use the SIEM time picker. Otherwise choose a recent interval or enter a start on your device clock. Keep **Until now** checked for a moving end or clear it to choose an exclusive end. Specific dates use epoch seconds for Splunk and UTC for Elastic. The optional Elastic range uses @timestamp. The Discover time picker may narrow it further.
+5. For Splunk, **Include results table** adds selected display columns after the search. Choose **Generate queries** and copy each complete query. Copy All groups separate batches for review.
 
-**Example field mappings**
+With 192.0.2.10 and example.org the default [Splunk](https://help.splunk.com/en/splunk-enterprise/search/search-manual/10.4/specify-time-ranges/specify-time-modifiers-in-your-search) search is
 
-| Indicator | Splunk extraction examples | Elastic searchable field examples |
-| --- | --- | --- |
-| Source IP | `src_ip,src,source_ip` | `source.ip,client.ip` |
-| Destination IP | `dest_ip,dest,destination_ip` | `destination.ip,server.ip` |
-| Either direction | Leave Related empty for just the two directions | `related.ip` if appropriate |
-| Domain | `domain,query,http_host` | `dns.question.name,url.domain,destination.domain,host.name` |
-| URL | `url` | `url.full` |
-| Email | `email` | `email.from.address` |
-| File hash | `file_hash` or `md5`, `sha1`, `sha256`, `sha512` | `file.hash.md5`, `file.hash.sha1`, `file.hash.sha256`, `process.hash.sha256` or a configured SHA-512 field |
+    ("192.0.2.10" OR "example.org")
 
-Enter comma-separated alternatives within a mapping. Check the actual Splunk extractions and Elastic data view. Some fields require custom indexing. Use keyword or IP mappings for exact values. Analyzed text can tokenize punctuation. An unindexed `event.original` cannot be searched. The toolkit cannot discover mapping types or leading-wildcard settings. Descendant matching adds a wildcard after a label boundary, for example `*.example.org`, alongside the apex. Enable it in KQL only when Kibana permits leading wildcards.
+The corresponding [Kibana KQL](https://www.elastic.co/docs/reference/query-languages/kql) search is
 
-**Time and output example**
+    ("192.0.2.10" OR *example.org*)
 
-For two synthetic indicators, use **Both**, **Fields**, the default IP and domain mappings, **Add time range** with a custom Asia/Riyadh interval from 15 December 2026 00:00 to 18 December 2026 00:00, and the Splunk Firewall preset with no sorting. The start is inclusive and the end exclusive.
-
-```text
-index=* earliest=1797282000 latest=1797541200
-(src_ip="192.0.2.10" OR dest_ip="192.0.2.10" OR domain="example.org")
-| table _time src_ip dest_ip action http_method uri request_id host _raw
-```
-
-```text
-@timestamp >= "2026-12-14T21:00:00Z" AND @timestamp < "2026-12-17T21:00:00Z"
-AND (source.ip: "192.0.2.10" OR destination.ip: "192.0.2.10" OR dns.question.name: "example.org")
-```
-
-Relative durations use elapsed seconds. The default freezes a common interval for every batch. **Moving now** reevaluates relative expressions at execution. Resolve repeated wall times with the earlier or later offset. Nonexistent local times are rejected. The Kibana Discover time picker can further narrow results. Splunk's `sort 0` avoids the default sort count cap and can be expensive. Other platform limits still apply. See [Splunk time modifiers](https://help.splunk.com/en/splunk-enterprise/spl-search-reference/10.6/time-format-variables-and-modifiers/time-modifiers) and the [Elastic KQL reference](https://www.elastic.co/docs/reference/query-languages/kql).
+Check the selected indexes, default searchable fields and tokenization before running the queries. Elastic domain patterns require leading wildcards and can match parts of unrelated hostnames. These searches can be expensive on large data sets.
 
 ## IOC Intelligence
+
+The first result shows a verdict and the reason. Expand the source details for dates, coverage and evidence.
+
+- **Malicious** means an exact match in the active Phishing.Database URL snapshot or ESET Research malware sample hashes, with no historical warning.
+- **Suspicious** flags other list hits, including parent domains, historical matches and community reports, or positive detections or abuse confidence in a supplied report.
+- **Unknown** means evidence is insufficient. No match, missing data, unsupported types and unavailable sources never establish safety.
+- **Checking** appears while reputation evidence is pending. The verdict may update as more sources respond.
+
 
 Use Alt+2, enter an indicator and choose **Analyze**. Choose one candidate if the input contains multiple indicators. The app performs local classification and starts eligible, enabled requests together. Each card has independent status. An HTTP 429 indicates a quota limit. A missing report, authentication failure, timeout or unavailable response provides no detection count. Retrieval time describes the lookup. Source analysis dates may be unknown.
 
@@ -107,8 +95,8 @@ Alt+3 opens **Base64 Decoder**. Auto detection is heuristic. Override the operat
 
 ## State and network checks
 
-- The app keeps investigation state in memory. **Clear All** cancels active work and reloads saved preferences. Clear clipboard contents and downloaded files separately if needed.
-- **Save preferences** writes `soc.preferences` to local storage. The allowlist covers theme, preferred SIEM, time zone, preset time range, batch count, decoder format, query formatting and provider switches. **Reset Settings** removes that entry. Keep custom mappings, index names, table choices and credentials session-only.
+- The app keeps investigation state in memory. **Clear All** cancels active work and clears tool inputs and results while retaining the current theme and source switches. Clear clipboard contents and downloaded files separately if needed.
+- Settings changes last for the current page session. The app writes no preferences and honors previously disabled sources from older versions on load.
 - Never place provider credentials in source, `VITE_*` variables, workflow secrets injected into frontend assets, URLs, logs or test fixtures. Use synthetic examples. Clear site storage before a manual test, inspect Network and Application in browser developer tools, and confirm that typing, opening tools, decoding and generating queries produce no external indicator requests.
 - Validate that private and special-use IPs produce no provider lookups. With a synthetic public domain, inspect only enabled request destinations after Analyze. Reset during a request and check that a delayed response cannot repopulate the cards. Review downloads before sharing them.
 
@@ -126,13 +114,13 @@ The workflow also requests a daily refresh at 05:37 UTC. If both DB-IP downloads
 ## Extend and test
 
 - **New tool.** Add a React component under `src/`. Register its ID, title, description and Lucide icon in `pages` in `main.tsx`. Update the navigation, dashboard slices, keyboard indices and keyed reset wiring there. Use `useJob` in `ui.tsx` and a handler in `jobs.ts` for bounded expensive work. Keep investigative state inside the keyed component.
-- **New provider.** First verify licensing, quotas, permitted disclosures, identifiers and browser support. Add a preference in `config.ts` and `settings.tsx`. Extend `plan` in `providers.ts` with a fixed trusted origin, the smallest validated input and an abortable existing-report GET. Add the exact origin to `connect-src` in `index.html` when needed. Keep unsupported services link-only. Render only documented fields. Add isolated success, malformed result, timeout, quota, cancellation and ineligible-input fixtures.
-- **Query changes.** `ioc.ts` classifies and deduplicates. `time.ts` resolves bounds. `query.ts` batches the selected rows and applies platform-specific output rules. `Sweep.tsx` handles review and `codec.ts` handles byte and text operations. Keep mapping and preference validation in `config.ts`.
+- **New provider.** First verify licensing, quotas, permitted disclosures, identifiers and browser support. Add a source switch in `config.ts` and `settings.tsx`. Extend `plan` in `providers.ts` with a fixed trusted origin, the smallest validated input and an abortable existing-report GET. Add the exact origin to `connect-src` in `index.html` when needed. Keep unsupported services link-only. Render only documented fields. Add isolated success, malformed result, timeout, quota, cancellation and ineligible-input fixtures.
+- **Query changes.** `ioc.ts` classifies and deduplicates. `time.ts` resolves bounds. `query.ts` batches the selected rows and applies platform-specific output rules. `Sweep.tsx` handles review and `codec.ts` handles byte and text operations.
 - **Validation scope.** Unit and browser tests use synthetic inputs. Generated strings must be checked against local field types and access rules in a separately authorized SIEM. Fixture results cannot establish actual provider data, licensing or live browser access.
 
 ## Verification report
 
-The Windows build passed TypeScript, ESLint, the unit and browser tests. Coverage includes opt-in time ranges, batch partitioning to 10,000 indicators, the Riyadh example, DST boundaries, keyboard navigation, an emulated 375-pixel viewport, clipboard fallback, CSV import, cancellation, storage and network behavior.
+The Windows build passed TypeScript, ESLint, the unit and browser tests. Coverage includes opt-in time ranges, batch partitioning to 10,000 indicators, the Riyadh example, DST boundaries, keyboard navigation, an emulated 375-pixel viewport, clipboard fallback, pasted CSV, cancellation, storage and network behavior.
 
 Live provider checks used public test addresses and example domains for GeoJS, IPsum, Google Public DNS and registry RDAP. Quota handling and supplied report fields were tested with fixtures. Local IPinfo Lite lookups use the matching IPv4 or IPv6 database from this site. No authenticated VirusTotal or AbuseIPDB API calls were made. Queries were checked as generated text only. Safari, Firefox and physical mobile devices remain unverified.
 

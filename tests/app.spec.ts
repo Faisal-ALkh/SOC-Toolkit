@@ -1,6 +1,6 @@
 import { baseURL } from "./target";
 import { test, expect } from "@playwright/test";
-test("dashboard, keyboard navigation, query generation, downloads and clipboard fallback", async ({
+test("dashboard, keyboard navigation, type filters, query generation and clipboard fallback", async ({
   page,
 }) => {
   const outside: string[] = [],
@@ -37,10 +37,12 @@ test("dashboard, keyboard navigation, query generation, downloads and clipboard 
     .getByLabel("Indicators", { exact: true })
     .fill("192.0.2.10 example.org\n10.0.0.1\nexample.org");
   await btn("Extract IOCs").click();
-  await page.getByLabel("Exclude private IPs").check();
+  await expect(page.getByText("3 selected")).toBeVisible();
+  await btn("IPv4").click();
   await expect(page.getByText("2 selected")).toBeVisible();
-  await page.getByLabel("Include Results Table").check();
-  await page.getByLabel("Batches", { exact: true }).fill("2");
+  await btn("All").click();
+  await page.getByLabel("Include results table").check();
+  await page.getByLabel("Split into", { exact: true }).selectOption("2");
   await btn("Generate queries").click();
   await expect(page.getByText("Elastic KQL", { exact: true })).toBeVisible();
   await expect(page.locator("article")).toHaveCount(4);
@@ -48,13 +50,23 @@ test("dashboard, keyboard navigation, query generation, downloads and clipboard 
   await expect(page.locator("article").last()).not.toContainText("| table");
   await btn("Copy").first().click();
   await expect(btn("Copied")).toBeVisible();
-  const wait = page.waitForEvent("download");
-  await btn("Download All").first().click();
-  expect((await wait).suggestedFilename()).toBe("Splunk.txt");
+  await expect(page.locator("article pre")).toHaveCount(4);
+  await expect(page.locator("article").first()).toContainText(
+    '("192.0.2.10" OR "example.org")',
+  );
+  await expect(page.locator("article").nth(2)).toContainText(
+    '("192.0.2.10" OR *example.org*)',
+  );
+  await expect(page.locator("article").last()).toContainText('"10.0.0.1"');
+  await expect(page.locator(".sweep textarea")).toHaveCount(1);
+  await expect(page.locator(".sweep input[type=file]")).toHaveCount(0);
+  await expect(page.locator(".sweep")).not.toContainText(
+    /Expand query|Download|Max IOCs|Preset|Custom field|Exclude private|Exclude internal|Field mappings|Timestamp field|Time zone/,
+  );
   await btn("Regenerate").click();
   await expect(btn("Copy")).toHaveCount(4);
   await page.getByLabel("SIEM", { exact: true }).selectOption("Elastic");
-  await expect(page.getByLabel("Include Results Table")).toBeHidden();
+  await expect(page.getByLabel("Include results table")).toBeHidden();
   await btn("Clear All").click();
   await expect(page.getByLabel("Indicators", { exact: true })).toHaveValue("");
   expect(
@@ -113,41 +125,59 @@ test("mobile layout, light mode, malformed input, decoder to sweep", async ({
   }
   expect(outside).toEqual([]);
 });
-test("quoted file, custom Riyadh time, keyboard table order and batch conflict", async ({
-  page,
-}) => {
-  await page.goto("./#sweep");
-  await page.locator("input[type=file]:visible").setInputFiles({
-    name: "synthetic.csv",
-    mimeType: "text/csv",
-    buffer: Buffer.from('"192.0.2.10","example.org"'),
+test.describe("Local date selection", () => {
+  test.use({ timezoneId: "Asia/Riyadh" });
+  test("Specific dates or until now, optional table, refresh after edits", async ({
+    page,
+  }) => {
+    await page.goto("./#sweep");
+    const button = (name: string) =>
+      page.getByRole("button", { name, exact: true });
+    const input = (name: string) => page.getByLabel(name, { exact: true });
+    await input("Indicators").fill('"192.0.2.10","example.org"');
+    await button("Extract IOCs").click();
+    await expect(page.getByText("2 selected")).toBeVisible();
+    await input("Add time range").check();
+    await expect(button("Generate queries")).toBeDisabled();
+    await expect(input("Until now")).toBeChecked();
+    await input("Start").fill("2026-12-15T00:00");
+    await input("Until now").uncheck();
+    await input("End").fill("2026-12-14T00:00");
+    await expect(button("Generate queries")).toBeDisabled();
+    await input("End").fill("2026-12-18T00:00");
+    await input("Include results table").check();
+    await input("Source IP").uncheck();
+    await button("Generate queries").click();
+    const output = page.locator("article pre");
+    await expect(output.first()).toContainText(
+      "earliest=1797282000 latest=1797541200",
+    );
+    await expect(output.first()).toContainText(
+      "| table _time dest_ip action host",
+    );
+    await expect(output.last()).toContainText("2026-12-14T21:00:00Z");
+    await input("Start").fill("2020-12-15T00:00");
+    await input("Until now").check();
+    await expect(input("End")).toHaveCount(0);
+    await expect(output).toHaveCount(0);
+    await button("Generate queries").click();
+    await expect(output.first()).toContainText(/earliest=\d+ latest=now/);
+    await expect(output.last()).toContainText('@timestamp < "now"');
+    await input("Indicators").fill("fc00::1 host.internal example.org");
+    await expect(output).toHaveCount(0);
+    await button("Extract IOCs").click();
+    await button("IPv6").click();
+    await button("Generate queries").click();
+    await expect(output.first()).toContainText('"fc00::1"');
+    await expect(output.last()).not.toContainText("example.org");
+    await button("Domain").click();
+    await button("Generate queries").click();
+    await expect(output.last()).toContainText(
+      "*host.internal* OR *example.org*",
+    );
   });
-  const button = (name: string) =>
-    page.getByRole("button", { name, exact: true });
-  await button("Extract IOCs").click();
-  await expect(page.getByText("2 selected")).toBeVisible();
-  await page.getByLabel("Add time range").check();
-  await page.getByLabel("Time range", { exact: true }).selectOption("Custom");
-  await page.getByLabel("Start", { exact: true }).fill("2026-12-15T00:00");
-  await page.getByLabel("End", { exact: true }).fill("2026-12-18T00:00");
-  await page.getByLabel("Include Results Table").check();
-  await button("Move src_ip right").press("Enter");
-  await button("Generate queries").click();
-  await expect(page.locator("article").first()).toContainText(
-    "earliest=1797282000 latest=1797541200",
-  );
-  await expect(page.locator("article").first()).toContainText(
-    "| table _time dest_ip src_ip",
-  );
-  await expect(page.locator("article").last()).toContainText(
-    "2026-12-14T21:00:00Z",
-  );
-  await page.getByLabel("Max IOCs per query (optional)").fill("0");
-  await button("Generate queries").click();
-  await expect(page.getByRole("alert")).toContainText("positive integer");
-  await expect(page.locator("article")).toHaveCount(0);
 });
-test("ten thousand candidates in worker with all ten batches and a common time range", async ({
+test("Ten thousand indicators are complete in ten batches and one untruncated batch", async ({
   page,
 }) => {
   await page.goto("./#sweep");
@@ -166,76 +196,81 @@ test("ten thousand candidates in worker with all ten batches and a common time r
       }),
     );
   }, data);
-  await expect(page.getByText(/Extraction uses all input/)).toBeVisible();
   await page.getByRole("button", { name: "Extract IOCs" }).click();
   await expect(page.getByText("10000 selected")).toBeVisible();
   await page.getByLabel("Add time range").check();
-  await page.getByLabel("Batches", { exact: true }).fill("10");
-  await page.getByRole("button", { name: "Generate queries" }).click();
-  await expect(page.locator("article")).toHaveCount(20, { timeout: 15000 });
-  const queries = await page.locator("article pre.expanded").allTextContents();
+  await page.getByLabel("Time range", { exact: true }).selectOption("1h");
+  const count = page.getByLabel("Split into", { exact: true });
+  const generate = page.getByRole("button", { name: "Generate queries" });
+  await count.selectOption("10");
+  await generate.click();
+  const output = page.locator("article pre");
+  await expect(output).toHaveCount(20, { timeout: 15000 });
+  const queries = await output.allTextContents();
   for (const group of [queries.slice(0, 10), queries.slice(10)]) {
     expect(new Set(group.map((x) => x.split("\n")[0])).size).toBe(1);
     expect(group.join(" ").match(/host\d+\.example\.org/g)).toHaveLength(10000);
   }
-  await page.getByRole("button", { name: "Reset", exact: true }).click();
-  await page.locator("input[type=file]:visible").setInputFiles({
-    name: "large.txt",
-    mimeType: "text/plain",
-    buffer: Buffer.from(data),
-  });
-  await page.getByRole("button", { name: "Extract IOCs" }).click();
-  await expect(page.getByText("10000 selected")).toBeVisible();
+  await count.selectOption("1");
+  await generate.click();
+  await expect(output).toHaveCount(2);
+  for (const q of await output.allTextContents())
+    expect(q.match(/host\d+\.example\.org/g)).toHaveLength(10000);
 });
-test("time is opt-in for both platforms, even with a saved preferred preset", async ({
+test("Opt-in time, session-only settings, legacy defaults ignored", async ({
   page,
 }) => {
   await page.addInitScript(() =>
-    localStorage.setItem("soc.preferences", JSON.stringify({ range: "6h" })),
+    localStorage.setItem(
+      "soc.preferences",
+      JSON.stringify({ range: "6h", siem: "Splunk", count: 2 }),
+    ),
   );
+  await page.goto("./#settings");
+  await expect(page.locator("main > section")).not.toHaveCount(0);
+  await expect(page.locator("main > section").first()).toContainText(
+    "Local checks",
+  );
+  await expect(
+    page.getByText(
+      /Preferences|Mappings|Timestamp field|Time zone|Splunk index|Max IOCs/i,
+    ),
+  ).toHaveCount(0);
+  await page.getByLabel("Registry RDAP", { exact: true }).uncheck();
   await page.goto("./#sweep");
   const timed = page.getByLabel("Add time range", { exact: true });
-  const preset = page.getByLabel("Time range", { exact: true });
+  const range = page.getByLabel("Time range", { exact: true });
   const generate = page.getByRole("button", {
     name: "Generate queries",
     exact: true,
   });
-  const output = page.locator("article pre.expanded");
-  const verifyUntimed = async () => {
-    await expect(timed).not.toBeChecked();
-    await expect(preset).toHaveCount(0);
-    await expect(page.getByLabel("Timestamp field")).toHaveCount(0);
-    await generate.click();
-    await expect(output).toHaveCount(2);
-    for (const text of await output.allTextContents())
-      expect(text).not.toMatch(/earliest=|latest=|@timestamp/);
-    await expect(
-      page.getByText("Set the time in Kibana Discover."),
-    ).toBeVisible();
-  };
+  const output = page.locator("article pre");
   await page.getByLabel("Indicators", { exact: true }).fill("example.org");
   await page.getByRole("button", { name: "Extract IOCs" }).click();
-  await expect(page.getByText("1 selected")).toBeVisible();
+  const verifyUntimed = async () => {
+    await expect(timed).not.toBeChecked();
+    await expect(range).toHaveCount(0);
+    await generate.click();
+    await expect(output).toHaveCount(2);
+    expect(await output.allTextContents()).toEqual([
+      '("example.org")',
+      "(*example.org*)",
+    ]);
+  };
   await verifyUntimed();
   await timed.check();
   await expect(output).toHaveCount(0);
-  await expect(preset).toHaveValue("6h");
+  await range.selectOption("1h");
   await generate.click();
-  await expect(output.first()).toContainText(/earliest=\d+ latest=\d+/);
-  await expect(output.last()).toContainText("@timestamp >=");
-  await preset.selectOption("Custom");
-  await page.getByLabel("Start", { exact: true }).fill("2026-11-01T01:15");
-  await page.getByLabel("End", { exact: true }).fill("2026-11-01T02:15");
-  await expect(page.getByLabel("Repeated start")).toHaveCount(0);
-  await page
-    .getByLabel("Time zone", { exact: true })
-    .selectOption("America/New_York");
-  await expect(page.getByLabel("Repeated start")).toBeVisible();
-  await expect(generate).toBeDisabled();
-  await page.getByLabel("Repeated start").selectOption("earlier");
-  await expect(generate).toBeEnabled();
+  await expect(output.first()).toContainText("earliest=-1h latest=now");
+  await expect(output.last()).toContainText('@timestamp >= "now-1h"');
   await timed.uncheck();
   await verifyUntimed();
-  await page.getByRole("button", { name: "Reset", exact: true }).click();
-  await expect(timed).not.toBeChecked();
+  await page.getByRole("button", { name: "Clear All", exact: true }).click();
+  await page.goto("./#settings");
+  await expect(
+    page.getByLabel("Registry RDAP", { exact: true }),
+  ).not.toBeChecked();
+  await page.reload();
+  await expect(page.getByLabel("Registry RDAP", { exact: true })).toBeChecked();
 });

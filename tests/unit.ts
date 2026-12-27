@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { classify, extract, merge } from "../src/ioc.ts";
-import { options, render, split, table } from "../src/query.ts";
+import { render, split, table } from "../src/query.ts";
 import { initial, bounds, local } from "../src/time.ts";
-import { defaults, preferences, validate } from "../src/config.ts";
+import { defaults, sessionDefaults } from "../src/config.ts";
 import { clean, decode, hex } from "../src/codec.ts";
 import {
   csv,
@@ -18,23 +18,23 @@ import {
 
 const riyadh = bounds({
   ...initial,
+  zone: "Asia/Riyadh",
   range: "Custom",
   start: "2026-12-15T00:00",
   end: "2026-12-18T00:00",
 });
 const sample = extract("192.0.2.10 example.org");
 const withTable = { ...defaults, table: true };
-const tableLine =
-  "| table _time src_ip dest_ip action http_method uri request_id host _raw";
+const tableLine = "| table _time src_ip dest_ip action host";
 test("Riyadh custom interval renders exact SPL and Discover KQL acceptance examples", () => {
   assert.equal(
-    render("Splunk", sample, withTable, options, riyadh),
-    'index=* earliest=1797282000 latest=1797541200\n(src_ip="192.0.2.10" OR dest_ip="192.0.2.10" OR domain="example.org")\n' +
+    render("Splunk", sample, withTable, riyadh),
+    'earliest=1797282000 latest=1797541200\n("192.0.2.10" OR "example.org")\n' +
       tableLine,
   );
   assert.equal(
-    render("Elastic", sample, withTable, options, riyadh),
-    '@timestamp >= "2026-12-14T21:00:00Z" AND @timestamp < "2026-12-17T21:00:00Z"\nAND (source.ip: "192.0.2.10" OR destination.ip: "192.0.2.10" OR dns.question.name: "example.org")',
+    render("Elastic", sample, withTable, riyadh),
+    '@timestamp >= "2026-12-14T21:00:00Z" AND @timestamp < "2026-12-17T21:00:00Z"\nAND ("192.0.2.10" OR *example.org*)',
   );
 });
 test("DST rejects nonexistent times and requires explicit disambiguation", () => {
@@ -56,40 +56,47 @@ test("Unrestricted, relative and start-until-now ranges use platform-specific sy
   const none = bounds({ ...initial, range: "Unrestricted" });
   assert.equal(none, null);
   assert.doesNotMatch(
-    render("Splunk", sample, defaults, options, none),
+    render("Splunk", sample, defaults, none),
     /earliest|latest/,
   );
-  assert.doesNotMatch(
-    render("Elastic", sample, defaults, options, none),
-    /@timestamp/,
-  );
+  assert.doesNotMatch(render("Elastic", sample, defaults, none), /@timestamp/);
   const rel = bounds({ ...initial, range: "15m", moving: true });
   assert.match(
-    render("Splunk", sample, defaults, options, rel),
-    /earliest=-900s latest=now/,
+    render("Splunk", sample, defaults, rel),
+    /earliest=-15m latest=now/,
   );
   assert.match(
     render(
       "Elastic",
       sample,
-      { ...defaults, stamp: "event.created" },
-      options,
+      defaults,
+
       rel,
     ),
-    /event.created >= "now-900s" AND event.created < "now"/,
+    /@timestamp >= "now-15m" AND @timestamp < "now"/,
   );
   const from = bounds(
-    { ...initial, range: "Start until now", start: "2026-12-15T00:00" },
+    {
+      ...initial,
+      zone: "Asia/Riyadh",
+      range: "Start until now",
+      start: "2026-12-15T00:00",
+    },
     1797541200,
   );
   assert.equal(from?.start, 1797282000);
   assert.equal(from?.end, 1797541200);
+  assert.match(
+    render("Splunk", sample, defaults, from),
+    /^earliest=1797282000 latest=now/,
+  );
+  assert.match(render("Elastic", sample, defaults, from), /@timestamp < "now"/);
 });
 for (const n of [0, 1, 3, 10, 100, 1000, 10000])
   test(
     "All ten split counts with " +
       n +
-      " unique selected IOCs preserve membership, order, time, index, and SPL table",
+      " unique selected IOCs preserve membership, order, time and SPL table",
     () => {
       const entries = Array.from(
         { length: n },
@@ -103,7 +110,7 @@ for (const n of [0, 1, 3, 10, 100, 1000, 10000])
       const selected = unique.filter((x) => !x.off);
       assert.equal(selected.length, n);
       if (n) assert.equal(selected[0].origins.length, 2);
-      const t = bounds(initial, 1797541200);
+      const t = bounds({ ...initial, range: "24h", moving: false }, 1797541200);
       for (let k = 1; k <= 10; k++) {
         const groups = split(selected, k);
         assert.equal(groups.length, Math.min(n, k));
@@ -114,15 +121,11 @@ for (const n of [0, 1, 3, 10, 100, 1000, 10000])
         assert.equal(new Set(groups.flat().map((x) => x.value)).size, n);
         for (const [i, group] of groups.entries()) {
           assert.equal(group.length, Math.floor(n / k) + Number(i < n % k));
-          const c = { ...withTable, sort: "Newest", index: "soc_events" };
-          const spl = render("Splunk", group, c, options, t),
-            kql = render("Elastic", group, c, options, t);
-          assert.ok(
-            spl.startsWith(
-              "index=soc_events earliest=1797454800 latest=1797541200\n(",
-            ),
-          );
-          assert.ok(spl.endsWith("\n| sort 0 -_time\n" + tableLine));
+          const c = withTable;
+          const spl = render("Splunk", group, c, t),
+            kql = render("Elastic", group, c, t);
+          assert.ok(spl.startsWith("earliest=1797454800 latest=1797541200\n("));
+          assert.ok(spl.endsWith("\n" + tableLine));
           assert.ok(
             kql.startsWith(
               '@timestamp >= "2026-12-16T21:00:00Z" AND @timestamp < "2026-12-17T21:00:00Z"\nAND (',
@@ -144,105 +147,36 @@ test("Batch size limits and empty selections", () => {
     split(items, 3).map((x) => x.length),
     [34, 33, 33],
   );
-  assert.deepEqual(
-    split(items, 2, "21").map((x) => x.length),
-    [20, 20, 20, 20, 20],
+
+  for (const n of [0, -1, 2.5, 11, NaN]) assert.throws(() => split(items, n));
+  assert.throws(() => render("Splunk", [], defaults, null));
+  assert.equal(table(defaults), "");
+  assert.throws(() => table({ ...withTable, columns: [] }));
+  assert.throws(() => table({ ...withTable, columns: ["host | head 1"] }));
+});
+test("No field names in default searches", () => {
+  assert.equal(
+    render("Splunk", sample, defaults, null),
+    '("192.0.2.10" OR "example.org")',
   );
-  assert.throws(() => split(items, 1, "9"), /10/);
-  for (const max of ["-1", "0", "2.5", "abc"])
-    assert.throws(() => split(items, 1, max));
-  assert.throws(() => render("Splunk", [], defaults, options, null));
-  assert.equal(table({ ...withTable, preset: "Custom" }), "");
-  assert.match(
-    table({ ...withTable, sort: "Oldest" }),
-    /sort 0 \+_time \| table/,
+  assert.equal(
+    render("Elastic", sample, defaults, null),
+    '("192.0.2.10" OR *example.org*)',
   );
 });
-test("Direction never leaks unrestricted IP clauses while retaining non-IP terms", () => {
-  for (const mode of ["General", "Combined", "Fields"])
-    for (const direction of ["Source", "Destination"])
-      for (const platform of ["Splunk", "Elastic"] as const) {
-        const q = render(
-          platform,
-          sample,
-          defaults,
-          { ...options, mode, direction },
-          null,
-        );
-        assert.equal(q.split("192.0.2.10").length, 2);
-        assert.ok(
-          q.includes(
-            defaults[platform][direction] +
-              (platform === "Elastic" ? ": " : "=") +
-              '"192.0.2.10"',
-          ),
-        );
-        assert.ok(q.includes('"example.org"'));
-      }
-});
-test("Mapped domain suffixes need label boundaries and Kibana wildcard support", () => {
-  const sub = { ...options, sub: true };
-  assert.throws(
-    () => render("Elastic", sample, defaults, sub, null),
-    /wildcard/,
-  );
-  for (const platform of ["Splunk", "Elastic"] as const) {
-    const q = render(
-      platform,
-      sample,
-      defaults,
-      { ...sub, leading: true },
-      null,
-    );
-    assert.ok(q.includes('"example.org"') && q.includes("*.example.org"));
-    assert.ok(!q.includes("*example.org"));
-  }
-});
-test("Mappings, query literals, and index are validated", () => {
-  assert.throws(() =>
-    render(
-      "Splunk",
-      sample,
-      { ...defaults, index: "main | table _raw" },
-      options,
-      null,
-    ),
-  );
-  assert.throws(() =>
-    render(
-      "Elastic",
-      sample,
-      { ...defaults, stamp: "@timestamp OR x" },
-      options,
-      riyadh,
-    ),
-  );
+test("Search literals preserve punctuation and reject unsafe values", () => {
   const punct = classify("https://example.org/A;b?Q=(a,b)&t=OK%2F1");
   for (const p of ["Splunk", "Elastic"] as const) {
-    for (const key of ["bad|name", ""])
-      assert.throws(() =>
-        render(
-          p,
-          sample,
-          { ...defaults, [p]: { ...defaults[p], Domain: key } },
-          options,
-          null,
-        ),
-      );
     assert.ok(
-      render(p, [punct], defaults, options, null).includes(
-        '"' + punct.value + '"',
-      ),
+      render(p, [punct], defaults, null).includes('"' + punct.value + '"'),
     );
     for (const value of ["a*b", "a\nb"])
-      assert.throws(() =>
-        render(p, [{ ...punct, value }], defaults, options, null),
-      );
+      assert.throws(() => render(p, [{ ...punct, value }], defaults, null));
     const q = render(
       p,
       [{ ...punct, value: 'a" OR b\\c' }],
       defaults,
-      options,
+
       null,
     );
     assert.ok(q.includes('"a\\" OR b\\\\c"'));
@@ -332,7 +266,7 @@ test("Address scopes, ambiguous values, suffixes, hash lengths", () => {
     assert.equal(row.value, h.toLowerCase());
     for (const p of ["Splunk", "Elastic"] as const)
       assert.ok(
-        render(p, [row], defaults, options, null).includes(defaults[p][type]),
+        render(p, [row], defaults, null).includes('"' + row.value + '"'),
       );
   }
 });
@@ -518,14 +452,11 @@ test("Keyless checks never transmit credentials or echo response bodies", async 
     assert.equal(opts.headers, undefined);
   }
 });
-test("Old preferences migrate without keeping the retired provider option", () => {
-  const saved = preferences(
-    validate('{"lite":true,"theme":"Light","range":"Unrestricted"}'),
+test("Only legacy provider opt-outs survive a reload", () => {
+  const c = sessionDefaults(
+    '{"dns":false,"ipinfo":false,"theme":"Light","siem":"Elastic","count":4,"lite":true,"table":true,"columns":["unknown"]}',
   );
-  assert.equal(saved.theme, "Light");
-  assert.equal(saved.range, "24h");
-  assert.ok(!Object.hasOwn(saved, "lite"));
-  assert.throws(() => validate('{"lite":"credential"}'));
+  assert.deepEqual(c, { ...defaults, dns: false, ipinfo: false });
 });
 test("CSV protects formula-like cells and quotes data", () => {
   assert.equal(
@@ -533,27 +464,16 @@ test("CSV protects formula-like cells and quotes data", () => {
     '"\'=1+2","\'  -9","""quoted""","a,b"',
   );
 });
-test("Only allowlisted settings persist, with strict input validation", () => {
-  const prefs = preferences({
-    ...defaults,
-    index: "sensitive",
-    stamp: "custom",
-    count: 3,
-  });
-  assert.doesNotMatch(JSON.stringify(prefs), /sensitive|custom/);
-  assert.equal(validate(JSON.stringify(prefs)).count, 3);
+test("Malformed settings cannot override controls", () => {
   for (const value of [
-    "null",
+    null,
+    "{}",
+    "broken",
     "[]",
-    '{"count":0}',
-    '{"count":3.5}',
-    '{"zone":"Fake"}',
-    '{"token":"x"}',
-    '{"dns":"true"}',
-    '{"__proto__":{}}',
-    '{"index":"hidden"}',
+    "null",
+    '{"dns":"false","token":"x","__proto__":{},"index":"hidden"}',
   ])
-    assert.throws(() => validate(value));
+    assert.deepEqual(sessionDefaults(value), defaults);
 });
 test("Every relative preset is a fixed inclusive-exclusive interval unless moving is selected", () => {
   const now = 1800000000;
@@ -568,38 +488,19 @@ test("Every relative preset is a fixed inclusive-exclusive interval unless movin
     "30d": 2592000,
     "90d": 7776000,
   })) {
-    const t = bounds({ ...initial, range }, now);
+    const t = bounds({ ...initial, range, moving: false }, now);
     assert.equal(t?.start, now - seconds);
     assert.equal(t?.end, now);
     assert.equal(t?.moving, false);
   }
 });
-test("Missing mappings can only be bypassed by a compatible general search", () => {
+test("Email and SHA-512 are always quoted", () => {
   const rows = extract("user@example.org " + "abcd".repeat(32));
-  for (const platform of ["Splunk", "Elastic"] as const) {
-    const mapping = { ...defaults[platform], Email: "" };
-    const c = { ...defaults, [platform]: mapping };
-    assert.throws(() => render(platform, rows, c, options, null), /Email/);
-    const phrases = render(
-      platform,
-      rows,
-      c,
-      { ...options, mode: "General" },
-      null,
+  for (const p of ["Splunk", "Elastic"] as const)
+    assert.equal(
+      render(p, rows, defaults, null),
+      '("user@example.org" OR "' + "abcd".repeat(32) + '")',
     );
-    for (const row of rows) assert.ok(phrases.includes('"' + row.value + '"'));
-    assert.throws(
-      () =>
-        render(
-          platform,
-          [sample[0]],
-          { ...defaults, [platform]: { ...mapping, Source: "" } },
-          { ...options, direction: "Source", mode: "General" },
-          null,
-        ),
-      /Source/,
-    );
-  }
 });
 test("A disabled source never schedules a request, public input requires explicit lookup", () => {
   const c = {
@@ -661,21 +562,22 @@ test("Provider planning blocks embedded private addresses, internal hosts, filen
     );
   }
 });
-test("Explicit ports and path punctuation survive normalization, empty alternatives cannot hide a direction", () => {
+test("Explicit ports and path punctuation survive normalization", () => {
   assert.equal(
     classify("hxxps[:]//EXAMPLE[.]ORG:443/a[.]b#X").value,
     "https://example.org:443/a[.]b#X",
   );
   assert.equal(extract('"whole,field"').length, 1);
-  for (const p of ["Splunk", "Elastic"] as const) {
-    assert.throws(() =>
-      render(
-        p,
-        [classify("8.8.8.8")],
-        { ...defaults, [p]: { ...defaults[p], Source: ", ," } },
-        options,
-        null,
-      ),
-    );
-  }
+});
+
+test("Invalid registration dates are ignored without losing valid registry facts", () => {
+  const facts = registration({
+    events: [
+      null,
+      { eventAction: "registration", eventDate: { bad: true } },
+      { eventAction: "expiration", eventDate: "n/a" },
+      { eventAction: "last changed", eventDate: "2025-01-03T00:00:00Z" },
+    ],
+  });
+  assert.deepEqual(facts, { "last changed": "2025-01-03T00:00:00Z" });
 });

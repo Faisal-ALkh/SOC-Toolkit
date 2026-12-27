@@ -7,7 +7,9 @@ import {
   Layers,
   MapPin,
   Network,
-  ListChecks,
+  ShieldAlert,
+  TriangleAlert,
+  CircleHelp,
   CircleAlert,
   Clock,
   CircleCheck,
@@ -27,6 +29,8 @@ import {
 } from "./providers";
 import { Code, Clip, Save, Select } from "./ui";
 import type { Config } from "./config";
+import { verdict, listed, reputationFeeds } from "./verdict";
+import "./intel.css";
 function Facts({ data }: { data: Evidence }) {
   return (
     <dl>
@@ -48,12 +52,9 @@ function Overview({ cards }: { cards: Card[] }) {
   const owner = [get("IPinfo Lite"), get("DB-IP Lite"), get("GeoJS")].find(
     (x) => x?.data?.asn,
   );
-  const feeds = cards.filter((x) =>
-    ["IPsum", "CINS Army", "Feodo Tracker"].includes(x.name),
-  );
   const geo = location?.data;
 
-  if (!owner && !geo && !feeds.length) return null;
+  if (!owner && !geo) return null;
   return (
     <div className="intelOverview" aria-live="polite">
       {owner && (
@@ -88,79 +89,34 @@ function Overview({ cards }: { cards: Card[] }) {
           </span>
         </div>
       )}
-      {feeds.length > 0 && (
-        <div>
-          <small>
-            <ListChecks /> IPv4 reputation
-          </small>
-          {feeds.map((feed) => (
-            <span key={feed.name} className="feedStatus">
-              <b>{feed.name}</b> {feed.status}
-              {feed.data?.Freshness && <em> · Historical</em>}
-            </span>
-          ))}
-          <span>Lists may overlap. No match does not establish safety.</span>
-        </div>
-      )}
     </div>
   );
 }
-const evidenceFeeds = [
-  "HaGeZi TIF Mini",
-  "ESET Research",
-  "Phishing.Database",
-  "TweetFeed · domain",
-  "TweetFeed · file",
-  "TweetFeed · URL",
-];
-const listed = (status: string) =>
-  /^(?:Listed|Historical botnet|Exact match|Exact URL listed|Domain listed|Parent domain listed)/.test(
-    status,
-  );
 
-function Findings({ cards }: { cards: Card[] }) {
-  const groups = [
-    ["Full URL", ["Phishing.Database", "TweetFeed · URL"]],
-    ["Domain", ["HaGeZi TIF Mini", "TweetFeed · domain"]],
-    ["File hash", ["ESET Research", "TweetFeed · file"]],
-  ] as const;
-  const active = groups
-    .map(([label, names]) => ({
-      label,
-      items: cards.filter((x) => names.some((n) => n === x.name)),
-    }))
-    .filter((g) => g.items.length);
-  if (!active.length) return null;
+function Assessment({ result }: { result: ReturnType<typeof verdict> }) {
+  const Icon = {
+    Malicious: ShieldAlert,
+    Suspicious: TriangleAlert,
+    Unknown: CircleHelp,
+    Checking: Clock,
+  }[result.label];
   return (
-    <>
-      <div className="intelOverview" aria-live="polite">
-        {active.map(({ label, items }) => (
-          <div key={label}>
-            <small>
-              <ListChecks /> {label} reputation
-            </small>
-            {items.map((x) => (
-              <div
-                key={x.name}
-                className={"finding" + (listed(x.status) ? " listed" : "")}
-              >
-                <b>{x.name.split(" · ")[0]}</b>
-                <span>
-                  {x.status}
-                  {x.data?.Freshness ? " · Historical" : ""}
-                </span>
-              </div>
-            ))}
-          </div>
-        ))}
+    <div
+      className="intelVerdict"
+      data-verdict={result.label}
+      role="status"
+      aria-atomic="true"
+    >
+      <Icon aria-hidden />
+      <div>
+        <h3>{result.label}</h3>
+        <p>{result.reason}</p>
+        {result.note && <small>{result.note}</small>}
       </div>
-      <p>
-        Each feed covers a different set of indicators. No match does not
-        establish safety.
-      </p>
-    </>
+    </div>
   );
 }
+
 function Source({ card: x }: { card: Card }) {
   const manual =
     !x.name.includes("supplied report") &&
@@ -172,54 +128,59 @@ function Source({ card: x }: { card: Card }) {
       ? Clock
       : manual
         ? ExternalLink
-        : listed(x.status)
+        : listed(x)
           ? CircleAlert
           : x.data && Object.keys(x.data).length
             ? CircleCheck
             : CircleAlert;
   return (
-    <section className={listed(x.status) ? "source listed" : "source"}>
-      <h3>{x.name}</h3>
-      <p className="accent">
-        <Icon /> {x.status}
-      </p>
-      {x.time && (
-        <small>Checked {x.time.slice(0, 19).replace("T", " ")} UTC</small>
-      )}
-      {x.name === "GeoJS" && x.data && (
-        <p>
-          IP geolocation is approximate. It cannot identify a person’s physical
-          location.
+    <section className={listed(x) ? "source listed" : "source"}>
+      <div className={"finding" + (listed(x) ? " listed" : "")}>
+        <h3>{x.name}</h3>
+        <p className="accent">
+          <Icon /> {x.status}
+          {x.data?.Freshness ? " · Historical" : ""}
         </p>
-      )}
-      {x.name === "DB-IP Lite" && x.data && (
-        <p>
-          Network ranges are database assignments. They can differ from routing
-          prefixes.
-        </p>
-      )}
-      {x.name === "Reverse DNS" && x.status === "No records" && (
-        <p>No PTR record returned.</p>
-      )}
-      {x.data && <Facts data={x.data} />}
-      {x.link && (
-        <a href={x.link} rel="noreferrer noopener" target="_blank">
-          {x.name === "DB-IP Lite"
-            ? "IP Geolocation by DB-IP"
-            : x.name.startsWith("IPinfo")
-              ? "IP data by IPinfo"
-              : [
-                    ...evidenceFeeds,
-                    "IPsum",
-                    "CINS Army",
-                    "Feodo Tracker",
-                  ].includes(x.name)
-                ? "Feed source"
-                : x.name === "GeoJS" || x.name === "Reverse DNS"
-                  ? "Open record"
-                  : "Open report"}{" "}
-          <ExternalLink />
-        </a>
+      </div>
+      {(x.data || x.time || x.link) && (
+        <details>
+          <summary>
+            Details<span className="sr-only"> for {x.name}</span>
+          </summary>
+          {x.time && (
+            <small>Checked {x.time.slice(0, 19).replace("T", " ")} UTC</small>
+          )}
+          {x.name === "GeoJS" && x.data && (
+            <p>
+              IP geolocation is approximate. It cannot identify a person’s
+              physical location.
+            </p>
+          )}
+          {x.name === "DB-IP Lite" && x.data && (
+            <p>
+              Network ranges are database assignments. They can differ from
+              routing prefixes.
+            </p>
+          )}
+          {x.name === "Reverse DNS" && x.status === "No records" && (
+            <p>No PTR record returned.</p>
+          )}
+          {x.data && <Facts data={x.data} />}
+          {x.link && (
+            <a href={x.link} rel="noreferrer noopener" target="_blank">
+              {x.name === "DB-IP Lite"
+                ? "IP Geolocation by DB-IP"
+                : x.name.startsWith("IPinfo")
+                  ? "IP data by IPinfo"
+                  : reputationFeeds.includes(x.name)
+                    ? "Feed source"
+                    : x.name === "GeoJS" || x.name === "Reverse DNS"
+                      ? "Open record"
+                      : "Open report"}{" "}
+              <ExternalLink />
+            </a>
+          )}
+        </details>
       )}
     </section>
   );
@@ -306,7 +267,7 @@ export function Intel({
       const candidate = classify(raw);
       if (
         candidate.type !== "Invalid" &&
-        !/[,;](?:https?|hxxps?):/i.test(raw) &&
+        !/[,;](?:https?|hxxps?)(?::|\[:\])/i.test(raw) &&
         candidate.type !== "Email"
       )
         x = candidate;
@@ -355,11 +316,16 @@ export function Intel({
   const exportInfo = restricted
     ? { Type: row!.type, Hostname: indicator!, Scope: row!.scope }
     : info;
-  const exportSummary = restricted
+  const result = row && verdict(row, cards);
+  const decision = result
+    ? [result.label, result.reason, result.note].filter(Boolean).join(" · ")
+    : "";
+  const safeReport = restricted
     ? defang(indicator!) +
       " · Sensitive details omitted" +
       report.slice(report.indexOf("\n"))
     : report;
+  const exportSummary = decision + "\n" + safeReport;
   const links = attached
     ? cards.filter((x) => x.link)
     : cards.filter(
@@ -377,66 +343,67 @@ export function Intel({
   const checks = attached ? [] : cards.filter((x) => !links.includes(x));
   return (
     <>
-      <section>
-        <h2>Investigate an indicator</h2>
-        <textarea
-          className="short"
-          spellCheck={false}
-          autoComplete="off"
-          maxLength={1000000}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && value.trim()) {
-              e.preventDefault();
-              analyze();
-            }
-          }}
-          aria-label="Indicator"
-          value={value}
-          onChange={(e) => {
-            clear();
-            setValue(e.target.value);
-            setScope("Domain only");
-          }}
-          placeholder="Enter an IP, domain, URL or file hash"
-        />
-        <div className="row">
-          {!value.trim().startsWith("{") &&
-            /h(?:tt|xx)ps?(?::|\[:\])/i.test(value) && (
-              <Select
-                label="URL scope"
-                value={scope}
-                set={(x) => {
-                  clear();
-                  setScope(x);
-                }}
-                list={["Domain only", "Full public URL"]}
-              />
-            )}
-          <button
-            className="primary"
-            disabled={!value.trim()}
-            onClick={() => analyze()}
-          >
-            <Search />
-            Analyze
-          </button>
-          <button
-            onClick={() => {
-              clear();
-              reset();
+      <section className="intelInput">
+        <div className="intelEntry">
+          <textarea
+            className="short"
+            spellCheck={false}
+            autoComplete="off"
+            maxLength={1000000}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && value.trim()) {
+                e.preventDefault();
+                analyze();
+              }
             }}
-          >
-            Reset
-          </button>
+            aria-label="Indicator"
+            value={value}
+            onChange={(e) => {
+              clear();
+              setValue(e.target.value);
+              setScope("Domain only");
+            }}
+            placeholder="Enter an IP, domain, URL or file hash"
+          />
+          <div className="row">
+            {!value.trim().startsWith("{") &&
+              /h(?:tt|xx)ps?(?::|\[:\])/i.test(value) && (
+                <Select
+                  label="URL scope"
+                  value={scope}
+                  set={(x) => {
+                    clear();
+                    setScope(x);
+                  }}
+                  list={["Domain only", "Full public URL"]}
+                />
+              )}
+            <button
+              className="primary"
+              disabled={!value.trim()}
+              onClick={() => analyze()}
+            >
+              <Search />
+              Analyze
+            </button>
+            <button
+              onClick={() => {
+                clear();
+                reset();
+              }}
+            >
+              Reset
+            </button>
+          </div>
         </div>
-        {/^h(?:tt|xx)ps?(?::|\[:\])/i.test(value.trim()) && (
+        {!row && /^h(?:tt|xx)ps?(?::|\[:\])/i.test(value.trim()) && (
           <p>
             {scope === "Domain only"
               ? "Select Full public URL to check the exact address against phishing lists."
               : "Full URL matching runs in your browser. Sensitive URLs use hostname checks only."}
           </p>
         )}
-        <details>
+        <details key={resetKey}>
           <summary>View existing reports</summary>
           <p>
             Open VirusTotal, AbuseIPDB and IPinfo JSON files for the same IP
@@ -476,66 +443,36 @@ export function Intel({
           </>
         )}
       </section>
-      {row && (
+      {row && result && (
         <>
-          <section>
-            <h2>Investigation summary</h2>
-            {!attached &&
-              checks.some((x) => evidenceFeeds.includes(x.name)) && (
-                <h3>
-                  {row.type} ·{" "}
-                  {restricted ? defang(indicator!) : defang(row.value)}
-                </h3>
-              )}
-            {!attached && <Findings cards={checks} />}
-            {row.type.startsWith("IP") &&
-              !attached &&
-              (row.scope === "Public" && checks.length === 0 ? (
-                <p>IP checks are disabled in Settings.</p>
-              ) : (
-                <Overview cards={cards} />
+          <section className="intelSummary">
+            <div className="intelTitle">
+              <h2>Investigation summary</h2>
+              <span>
+                {row.type} · {defang(indicator!)}
+              </span>
+            </div>
+            <Assessment result={result} />
+            {!attached && <Overview cards={cards} />}
+            {report
+              .split("\n")
+              .filter((x) => x.startsWith("Sources disagree"))
+              .map((x) => (
+                <p key={x}>{x}</p>
               ))}
-            {row.type.startsWith("IP") &&
-            !attached &&
-            row.scope === "Public" ? (
-              <>
-                <h3>
-                  {row.value} · {row.type}
-                </h3>
-                {report
-                  .split("\n")
-                  .filter((x) => x.includes("Sources disagree"))
-                  .map((x) => (
-                    <p key={x}>{x}</p>
-                  ))}
+            {(!row.type.startsWith("IP") || row.scope !== "Public") &&
+              (row.type === "URL" || row.type === "Domain" ? (
                 <details>
-                  <summary>Investigation notes</summary>
-                  <Code text={report} />
+                  <summary>{row.type} details</summary>
+                  <Facts data={info} />
                 </details>
-              </>
-            ) : !attached &&
-              checks.some((x) => evidenceFeeds.includes(x.name)) ? (
-              <details>
-                <summary>Investigation notes</summary>
-                <Code text={report} />
-              </details>
-            ) : (
-              <Code text={report} />
-            )}
-            {(!row.type.startsWith("IP") || row.scope !== "Public") && (
-              <Facts data={info} />
-            )}
-            {row.type === "URL" &&
-              !attached &&
-              cards.some(
-                (x) =>
-                  x.name === "Full URL" && x.status.startsWith("Sensitive"),
-              ) && (
-                <p>
-                  Full URL skipped because the address may contain sensitive
-                  information.
-                </p>
-              )}
+              ) : (
+                <Facts data={info} />
+              ))}
+            <details>
+              <summary>Investigation notes</summary>
+              <Code text={safeReport} />
+            </details>
             {row.type === "URL" && (
               <details>
                 <summary>Original value</summary>
@@ -573,6 +510,7 @@ export function Intel({
                 data={csv([
                   ["Source", "Field", "Value"],
                   ["Local", "Indicator", indicator || ""],
+                  ["Local", "Verdict", decision],
                   ...Object.entries(exportInfo).map(([k, v]) => [
                     "Local",
                     k,
@@ -603,7 +541,7 @@ export function Intel({
               <h2>
                 <Layers /> Sources
               </h2>
-              <div className="sources" aria-live="polite">
+              <div className="sources intelSources">
                 {checks.map((x) => (
                   <Source key={x.name} card={x} />
                 ))}

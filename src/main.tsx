@@ -17,7 +17,7 @@ import {
   Keyboard,
   Command,
 } from "lucide-react";
-import { defaults, validate, type Config } from "./config";
+import { defaults, sessionDefaults, type Config } from "./config";
 import { Settings } from "./settings";
 import { Sweep } from "./Sweep";
 import { Intel } from "./Intel";
@@ -36,7 +36,7 @@ const pages = [
     title: "IOC Sweep Generator",
     icon: ScanLine,
     description:
-      "Extract indicators from logs and build batched searches for Splunk and Elastic.",
+      "Paste indicators or logs to build Splunk and Elastic searches.",
     tags: ["SPL", "KQL"],
   },
   {
@@ -44,7 +44,7 @@ const pages = [
     title: "IOC Intelligence",
     icon: SearchCode,
     description:
-      "Check IPs, domains, URLs and file hashes against public threat feeds and network records.",
+      "Check an IP, domain, URL or file hash and see the evidence behind its verdict.",
     tags: ["IP", "Domain", "URL", "Hash"],
   },
   {
@@ -59,7 +59,8 @@ const pages = [
     id: "settings",
     title: "Settings",
     icon: Settings2,
-    description: "Configure search defaults, data sources and appearance.",
+    description:
+      "Choose IOC Intelligence sources for this session. Reloading restores the starting settings.",
   },
   {
     id: "about",
@@ -76,7 +77,7 @@ const route = () =>
   );
 function load() {
   try {
-    return validate(localStorage.getItem("soc.preferences") || "{}");
+    return sessionDefaults(localStorage.getItem("soc.preferences"));
   } catch {
     return defaults;
   }
@@ -145,7 +146,13 @@ function App() {
   }
   function clear() {
     setSeed("");
-    setC(load());
+    setC((prev) => ({
+      ...prev,
+      siem: defaults.siem,
+      count: defaults.count,
+      table: false,
+      columns: defaults.columns,
+    }));
     setKeys((a) => a.map((v) => v + 1));
     menu(false);
     setMessage("Session cleared");
@@ -357,30 +364,31 @@ function App() {
             <Intel key={keys[2]} c={c} send={send} reset={() => reset(2)} />
           </div>
           <div hidden={page !== 3}>
-            <Decoder key={keys[3]} c={c} send={send} reset={() => reset(3)} />
+            <Decoder key={keys[3]} send={send} reset={() => reset(3)} />
           </div>
-          {page === 4 && (
-            <Settings key={keys[4]} c={c} patch={patch} clear={clear} />
-          )}
+          {page === 4 && <Settings key={keys[4]} c={c} patch={patch} />}
           {page === 5 && (
             <section>
               <h2>
                 <Command /> Investigation workflow
               </h2>
               <p>
-                Start with a log or an encoded command. Review extracted values
-                and exclusions before generating a sweep. Sending an indicator
-                to Sweep replaces the current sweep input.
+                Paste indicators into Sweep or send them from Intelligence or
+                the decoder. Sending indicators replaces the current Sweep
+                input.
               </p>
               <h3>Search scope</h3>
               <p>
-                Paste each generated query into its matching SIEM. Confirm the
-                index, time picker, field types and mappings before running a
-                search. General matches can include unrelated events.
+                Copy each search into the matching SIEM. Check the selected
+                indexes and time picker. Searches use the default searchable
+                fields. Elastic domain wildcards can also match parts of longer
+                names.
               </p>
               <h3>Evidence</h3>
               <p>
-                Provider reports reflect their own coverage and collection
+                Malicious indicates strong direct evidence. Suspicious indicates
+                a risk worth investigating. Unknown means the evidence is
+                insufficient. Reports reflect their own coverage and collection
                 dates. A missing report or zero detections cannot establish
                 safety. Registration records identify registry contacts, who may
                 differ from the operator or hosting provider.

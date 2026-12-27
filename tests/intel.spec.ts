@@ -65,6 +65,7 @@ test("Typing, selecting an IOC from logs, private IPs, hashes and transfer to Sw
   await expect(page.getByText("Select one indicator to analyze")).toBeVisible();
   await button(page, "10[.]10[.]0[.]5").click();
   await expect(page.getByText("Private", { exact: true })).toBeVisible();
+  await expect(page.locator(".intelVerdict h3")).toHaveText("Unknown");
   await analyze(page, "192.0.2.10");
   await expect(page.getByText("Special", { exact: true })).toBeVisible();
   await analyze(page, "abc1".repeat(16));
@@ -203,11 +204,13 @@ test("No API key fields or prompts, even with old preferences or disabled source
   await page.addInitScript(() =>
     localStorage.setItem(
       "soc.preferences",
-      JSON.stringify({ lite: true, theme: "Light" }),
+      JSON.stringify({ lite: true, theme: "Light", dns: false }),
     ),
   );
   await page.goto("./#settings");
-  await expect(page.getByLabel("Theme", { exact: true })).toHaveValue("Light");
+  await expect(
+    page.getByLabel("Google Public DNS", { exact: true }),
+  ).not.toBeChecked();
   await expect(page.locator('input[type="password"]')).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText(
     /API key|IPinfo Lite token|token required/i,
@@ -220,11 +223,11 @@ test("No API key fields or prompts, even with old preferences or disabled source
     "IPsum, CINS Army and Feodo Tracker",
   ])
     await page.getByLabel(label, { exact: true }).uncheck();
-  await page.getByLabel("Splunk index", { exact: true }).fill("fixture_index");
-  await button(page, "Save preferences").click();
-  expect(
-    await page.evaluate(() => localStorage.getItem("soc.preferences")),
-  ).not.toContain('"lite"');
+  await expect(
+    page.getByText(
+      /Save preferences|Export settings|Import settings|Field mappings|Splunk index/i,
+    ),
+  ).toHaveCount(0);
   await checkStorage(page);
   await page.goto("./#intelligence");
   await analyze(page, "8.8.8.8");
@@ -316,6 +319,8 @@ test("Keyless IP shows independent attribution, blocklist evidence, PTR and quot
     "get.geojs.io",
   ]);
   expect(feedLoads).toBe(1);
+  await expect(page.locator(".intelVerdict h3")).toHaveText("Suspicious");
+  await expect(page.locator(".intelVerdict p")).toContainText(/IPsum|CINS/);
   await expect(card(page, "CINS Army")).toContainText("Listed in CINS Army");
   await expect(card(page, "Feodo Tracker")).toContainText(
     "Historical records only",
@@ -518,6 +523,10 @@ test("Full address and domain list results are separate even when one list fails
   );
   await expect(card(page, "TweetFeed · URL")).toContainText("Unavailable");
   await expect(page.locator(".finding.listed")).toHaveCount(1);
+  await expect(page.locator(".intelVerdict h3")).toHaveText("Malicious");
+  await expect(page.locator(".intelVerdict p")).toContainText(
+    "Phishing.Database",
+  );
   await field(page).fill(url.toLowerCase());
   await page
     .getByLabel("URL scope", { exact: true })

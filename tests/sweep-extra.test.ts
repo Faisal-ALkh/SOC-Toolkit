@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { classify, extract } from "../src/ioc.ts";
 import { defaults } from "../src/config.ts";
-import { options, render, isTableField } from "../src/query.ts";
+import { render, table } from "../src/query.ts";
 import { bounds, initial, local } from "../src/time.ts";
 
 test("Mixed logs protect URL punctuation, email local parts and colon-delimited host values", () => {
@@ -85,72 +85,35 @@ test("Ambiguous wall time requires a valid fold, malformed wall times and unknow
     assert.throws(() => local(value, "UTC", ""));
   assert.throws(() => bounds({ ...initial, range: "15weeks" }));
 });
-test("Directional searches reject raw, shared, and opposing field mappings", () => {
-  for (const platform of ["Splunk", "Elastic"] as const) {
-    for (const Source of [
-      "_raw",
-      "message",
-      "related.ip",
-      "dest_ip",
-      defaults[platform].Destination,
-    ]) {
-      assert.throws(() =>
-        render(
-          platform,
-          [classify("192.0.2.1")],
-          { ...defaults, [platform]: { ...defaults[platform], Source } },
-          { ...options, direction: "Source", mode: "Combined" },
-          null,
-        ),
-      );
-    }
-  }
+test("Private and internal values stay in unfielded searches", () => {
+  const rows = extract("192.168.0.1 fc00::1 app.corp");
+  assert.equal(
+    render("Splunk", rows, defaults, null),
+    '("192.168.0.1" OR "fc00::1" OR "app.corp")',
+  );
+  assert.equal(
+    render("Elastic", rows, defaults, null),
+    '("192.168.0.1" OR "fc00::1" OR *app.corp*)',
+  );
 });
-test("Elastic text phrase annotation is stripped and incompatible mappings fail closed", () => {
-  function search(Domain: string, sub = false) {
-    return render(
-      "Elastic",
-      [classify("example.org")],
-      { ...defaults, Elastic: { ...defaults.Elastic, Domain } },
-      { ...options, sub, leading: true },
-      null,
-    );
-  }
-  assert.equal(search("~event.original"), '(event.original: "example.org")');
-  for (const name of [
-    "message",
-    "@timestamp",
-    "source.ip",
-    "related.ip",
-    "~dns.question.name",
-    "~message,message",
-  ])
-    assert.throws(() => search(name));
-  for (const name of ["url.full", "~message", "~event.original"])
-    assert.throws(() => search(name, true));
+test("Only predefined columns can enter the table command", () => {
+  for (const col of ["x", "custom.value", "host | table", "_raw\n"])
+    assert.throws(() => table({ ...defaults, table: true, columns: [col] }));
+  assert.equal(
+    table({ ...defaults, table: true, columns: ["host", "user", "host"] }),
+    "| table host user",
+  );
 });
-test("Splunk table and search field validation distinguish index metadata from a search filter", () => {
-  for (const name of ["index", "_time", "custom.value", "src_ip"])
-    assert.equal(isTableField(name), true);
-  for (const name of [
-    "earliest",
-    "AND",
-    "file..hash",
-    "trailing.",
-    "x".repeat(257),
-  ])
-    assert.equal(isTableField(name), false);
-  assert.throws(
-    () =>
+test("Domains cannot inject extra wildcard syntax", () => {
+  for (const value of ["a*", "a OR b", "foo:bar"])
+    assert.throws(() =>
       render(
-        "Splunk",
-        [classify("example.org")],
-        { ...defaults, Splunk: { ...defaults.Splunk, Domain: "index" } },
-        options,
+        "Elastic",
+        [{ ...classify("example.org"), value }],
+        defaults,
         null,
       ),
-    /Domain/,
-  );
+    );
 });
 test("Only authority separators end bare URLs, path and query punctuation stay intact", () => {
   const rows = extract(
@@ -178,16 +141,17 @@ test("Log timestamps are skipped and host ports remain traceable", () => {
   assert.equal(rows[0].origins[0].original, "EXAMPLE.org:443");
 });
 
-test("A hidden timestamp field cannot block untimed KQL", () => {
-  const c = { ...defaults, stamp: defaults.Elastic.Domain };
-  const rows = [classify("example.org")];
-  assert.equal(
-    render("Elastic", rows, c, options, null),
-    render("Elastic", rows, defaults, options, null),
+test("Adjacent complete URLs remain separate without splitting punctuation inside a path", () => {
+  const rows = extract(
+    "https://example.org/x,https://example.net/y;hxxps[:]//example[.]com/z,one;two",
+    true,
   );
-  assert.throws(
-    () =>
-      render("Elastic", rows, c, options, bounds({ ...initial, range: "1h" })),
-    /compatible searchable field/,
+  assert.deepEqual(
+    rows.map((r) => r.value),
+    [
+      "https://example.org/x",
+      "https://example.net/y",
+      "https://example.com/z,one;two",
+    ],
   );
 });

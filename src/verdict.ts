@@ -1,0 +1,185 @@
+import type { Row } from "./ioc";
+import type { Card } from "./providers";
+
+export const reputationFeeds = [
+  "IPsum",
+  "CINS Army",
+  "Feodo Tracker",
+  "HaGeZi TIF Mini",
+  "ESET Research",
+  "Phishing.Database",
+  "TweetFeed · domain",
+  "TweetFeed · file",
+  "TweetFeed · URL",
+];
+
+type Verdict = {
+  label: "Checking" | "Malicious" | "Suspicious" | "Unknown";
+  reason: string;
+  note: string;
+};
+
+// Only trusted feed adapters supply these keys. Network metadata, list counts
+// and community reports alone never establish a malicious verdict.
+function match(card: Card) {
+  const check = card.data?.["List check"];
+  if (!check || card.status !== check) return;
+  switch (card.name) {
+    case "ESET Research":
+      if (check === "Exact match in ESET Research sample hashes")
+        return "This hash matches a malware sample published by ESET Research.";
+      break;
+    case "Phishing.Database":
+      if (check === "Exact URL listed for phishing")
+        return "Phishing.Database lists this exact URL for phishing.";
+      break;
+    case "HaGeZi TIF Mini":
+      if (check === "Domain listed")
+        return "HaGeZi lists this hostname as a threat.";
+      if (check === "Parent domain listed")
+        return "HaGeZi lists a parent domain of this hostname.";
+      break;
+    case "IPsum":
+      if (/^Listed by \d+ contributing blocklists?$/.test(check))
+        return "IPsum lists this IP on " + check.slice(10) + ".";
+      break;
+    case "CINS Army":
+      if (check === "Listed in CINS Army")
+        return "CINS Army reports suspicious activity from this IP.";
+      break;
+    case "Feodo Tracker":
+      if (check === "Historical botnet infrastructure match")
+        return "Feodo Tracker links this IP to past botnet activity.";
+      break;
+    case "TweetFeed · domain":
+    case "TweetFeed · URL":
+    case "TweetFeed · file":
+      if (check === "Exact match in community reports") {
+        const target = card.name.endsWith("domain")
+          ? "hostname"
+          : card.name.endsWith("URL")
+            ? "full URL"
+            : "file hash";
+        const date = card.data?.["Last reported"];
+        return (
+          "TweetFeed users reported this " +
+          target +
+          (date ? " on " + date : "") +
+          "."
+        );
+      }
+  }
+}
+export const listed = (card: Card) => !!match(card);
+
+function supplied(cards: Card[]): Verdict {
+  const vt = cards.find((x) => x.name === "VirusTotal · supplied report");
+  const abuse = cards.find((x) => x.name === "AbuseIPDB · supplied report");
+  const reasons = [];
+  for (const category of ["Malicious", "Suspicious"]) {
+    const ratio = vt?.data?.[category + " engines"];
+    if (ratio && parseInt(ratio, 10) > 0)
+      reasons.push(
+        "VirusTotal recorded " +
+          ratio +
+          " " +
+          category.toLowerCase() +
+          " engine results.",
+      );
+  }
+  if (!reasons.length && vt?.data?.["Flagged vendor entries"])
+    reasons.push(
+      "VirusTotal vendor details contain malicious or suspicious results. Check the engine totals.",
+    );
+  const score = abuse?.data?.["Abuse confidence"];
+  if (score && parseInt(score, 10) > 0)
+    reasons.push("AbuseIPDB reports " + score + " abuse confidence.");
+  return {
+    label: reasons.length ? "Suspicious" : "Unknown",
+    reason: reasons.length
+      ? reasons.join(" ")
+      : vt?.status === "Unknown"
+        ? "VirusTotal engine results are missing or incomplete. Review the supplied report."
+        : vt || abuse
+          ? "The supplied data shows no positive detections or abuse score above zero. Safety is unconfirmed."
+          : "IPinfo provides network details only.",
+    note: "Supplied reports only. Verify their source and date.",
+  };
+}
+
+const countLists = (n: number) => n + (n === 1 ? " list" : " lists");
+
+export function verdict(row: Row, cards: Card[]): Verdict {
+  if (cards.some((x) => x.name.endsWith(" · supplied report")))
+    return supplied(cards);
+  if (cards.some((x) => x.status === "Ineligible address or name"))
+    return {
+      label: "Unknown",
+      reason: "This address or name is restricted to local inspection.",
+      note: "No reputation lookup was sent.",
+    };
+  if (row.type === "SHA-512")
+    return {
+      label: "Unknown",
+      reason: "The available lists do not cover SHA-512.",
+      note: "Use a SHA-256, SHA-1 or MD5 hash if available.",
+    };
+
+  const feeds = cards.filter((x) => reputationFeeds.includes(x.name));
+  const notes: string[] = [];
+  if (row.type === "URL") {
+    const skipped = cards.find((x) => x.name === "Full URL");
+    if (skipped?.status.startsWith("Sensitive"))
+      notes.push("Sensitive URL · host only");
+    else if (skipped) notes.push("Full URL lists disabled");
+    else if (
+      !feeds.some(
+        (x) => x.name === "Phishing.Database" || x.name === "TweetFeed · URL",
+      )
+    )
+      notes.push("Host only · path unchecked");
+  }
+  const hits = feeds.filter(listed);
+  const misses = feeds.filter((x) =>
+    x.data?.["List check"]?.startsWith("No match in "),
+  );
+  const pending = feeds.filter((x) => x.status === "Loading").length;
+  const missing = feeds.length - pending - hits.length - misses.length;
+  const old = [...hits, ...misses].filter((x) => x.data?.Freshness);
+  if (old.length) notes.push(countLists(old.length) + " historical");
+  if (missing) notes.push(countLists(missing) + " unavailable");
+  if (pending) notes.push(countLists(pending) + " pending");
+
+  const direct = hits.find(
+    (x) =>
+      !x.data?.Freshness &&
+      ((row.type === "URL" && x.name === "Phishing.Database") ||
+        (["MD5", "SHA-1", "SHA-256"].includes(row.type) &&
+          x.name === "ESET Research")),
+  );
+  if (hits.length) {
+    const primary = direct || hits.find((x) => !x.data?.Freshness) || hits[0];
+    const reason =
+      (primary.data?.Freshness ? "Historical match · " : "") + match(primary);
+    if (hits.length > 1) notes.unshift(hits.length + " matching lists");
+    return {
+      label: direct ? "Malicious" : "Suspicious",
+      reason,
+      note: notes.join(" · "),
+    };
+  }
+  if (pending)
+    return {
+      label: "Checking",
+      reason: "Checking reputation lists…",
+      note: notes.join(" · "),
+    };
+  const reason = misses.length
+    ? "No matches in " + countLists(misses.length) + ". Safety is unconfirmed."
+    : missing
+      ? "No reputation lists returned usable results."
+      : row.type === "IPv6" || row.host?.includes(":")
+        ? "The available IP reputation lists cover IPv4 only."
+        : "No reputation lists are enabled for this indicator.";
+  return { label: "Unknown", reason, note: notes.join(" · ") };
+}

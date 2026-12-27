@@ -14,13 +14,13 @@ export function local(date: string, zone: string, fold: string) {
   return (fold === "later" ? b : a).epochMilliseconds / 1000;
 }
 export const initial = {
-  range: "24h",
-  zone: "Asia/Riyadh",
+  range: "Start until now",
+  zone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
   start: "",
   end: "",
   first: "",
   last: "",
-  moving: false,
+  moving: true,
 };
 export function bounds(t: typeof initial, now = Math.floor(Date.now() / 1000)) {
   if (t.range === "Unrestricted") return null;
@@ -52,6 +52,6 @@ export function bounds(t: typeof initial, now = Math.floor(Date.now() / 1000)) {
       .map((s) => iso(s).toZonedDateTimeISO(t.zone).toString().split("[")[0])
       .join(" → "),
     moving: t.moving && t.range !== "Custom",
-    duration: relative ? duration : 0,
+    relative: relative ? t.range : "",
   };
 }

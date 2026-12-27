@@ -4,13 +4,13 @@ import { render, split } from "./query";
 self.onmessage = ({ data: d }) => {
   try {
     if (d.job === "render") {
-      const batches = split(d.rows, d.c.count, d.o.max);
+      const batches = split(d.rows, d.c.count);
       self.postMessage(
         d.platforms.map((p: "Splunk" | "Elastic") => ({
           p,
           queries: batches.map((rows) => ({
             count: rows.length,
-            text: render(p, rows as typeof d.rows, d.c, d.o, d.t),
+            text: render(p, rows as typeof d.rows, d.c, d.t),
           })),
         })),
       );

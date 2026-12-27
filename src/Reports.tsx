@@ -354,17 +354,25 @@ export function parseReport(source: string): {
   const total = Object.values(stats).reduce((sum, n) => sum + n, 0);
   if (!Number.isSafeInteger(total)) invalid();
   const { malicious, suspicious } = stats;
+  const vendors = Object.entries(object(a.last_analysis_results));
+  const flagged = vendors.filter(([, v]) =>
+    ["malicious", "suspicious"].includes(
+      text(object(v).category).toLowerCase(),
+    ),
+  ).length;
   const status =
     malicious > 0
       ? "Positive detections"
       : suspicious > 0
         ? "Suspicious results"
-        : total &&
-            malicious === 0 &&
-            suspicious === 0 &&
-            (stats.harmless || stats.undetected)
-          ? "Zero detections"
-          : "Unknown";
+        : flagged
+          ? "Flagged vendor results"
+          : total &&
+              malicious === 0 &&
+              suspicious === 0 &&
+              (stats.harmless || stats.undetected)
+            ? "Zero detections"
+            : "Unknown";
   const data = facts({
     "country code":
       kind === "ip_address" &&
@@ -382,6 +390,7 @@ export function parseReport(source: string): {
         : undefined,
     "Report type": kind,
     "Analysis date": date(a.last_analysis_date),
+    "Flagged vendor entries": flagged ? String(flagged) : undefined,
     "Malicious engines":
       malicious != null && total ? malicious + " / " + total : undefined,
     "Suspicious engines":
@@ -419,7 +428,7 @@ export function parseReport(source: string): {
         .map((x) => text(object(x).type) + " " + text(object(x).value))
         .join("\n"),
     }),
-    vendors: Object.entries(object(a.last_analysis_results)).map(([key, v]) => {
+    vendors: vendors.map(([key, v]) => {
       const r = object(v);
       return [
         text(r.engine_name) || key,

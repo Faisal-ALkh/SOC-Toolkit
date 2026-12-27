@@ -1,0 +1,163 @@
+.intelEntry,
+.intelTitle,
+.intelVerdict {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.intelEntry textarea.short {
+  flex: 1;
+  height: 64px;
+  min-height: 44px;
+  padding: 10px 12px;
+}
+.intelEntry .row,
+.intelTitle h2,
+.intelVerdict h3,
+.intelVerdict p,
+.intelSources .finding h3,
+.intelSources .finding p {
+  margin: 0;
+}
+.intelEntry .row {
+  gap: 8px;
+}
+.intelEntry .row label {
+  min-width: 150px;
+}
+.intelInput > details,
+.intelSummary > details,
+.intelSources details {
+  margin: 10px 0 0;
+  padding: 0;
+  border: none;
+  color: var(--muted);
+}
+.intelInput > details > summary,
+.intelSummary > details > summary,
+.intelSources summary {
+  padding-block: 3px;
+  font-size: 13px;
+}
+.intelSummary > details[open],
+.intelSources details[open] {
+  color: var(--text);
+}
+.intelTitle {
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.intelTitle h2 {
+  flex: none;
+}
+.intelTitle span {
+  color: var(--muted);
+  font:
+    13px/1.55 ui-monospace,
+    Consolas,
+    monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+  max-width: 100%;
+}
+.intelVerdict {
+  --signal: var(--blue);
+  background: color-mix(in srgb, var(--signal) 8%, var(--card));
+  border: 1px solid color-mix(in srgb, var(--signal) 42%, var(--card));
+  padding: 14px 16px;
+  margin-bottom: 12px;
+  border-radius: 9px;
+  align-items: start;
+}
+.intelVerdict[data-verdict="Suspicious"] {
+  --signal: #ffc46b;
+}
+.intelVerdict[data-verdict="Malicious"] {
+  --signal: #ff918a;
+}
+.light .intelVerdict[data-verdict="Suspicious"] {
+  --signal: #8d4c00;
+}
+.light .intelVerdict[data-verdict="Malicious"] {
+  --signal: #ae2528;
+}
+.intelVerdict svg {
+  color: var(--signal);
+  width: 26px;
+  height: 26px;
+  margin-top: 2px;
+}
+.intelVerdict h3 {
+  color: var(--signal);
+  font-size: 23px;
+  line-height: 1.3;
+  font-weight: 720;
+  letter-spacing: -0.03em;
+}
+.intelVerdict p {
+  color: var(--text);
+  font-size: 15px;
+  margin-top: 3px;
+}
+.intelVerdict small {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+}
+.intelSummary .intelOverview > div {
+  gap: 3px;
+  padding: 10px 14px;
+}
+.intelSummary > .row {
+  gap: 8px;
+  margin-bottom: 0;
+}
+.intelSources .source {
+  padding: 12px 16px;
+}
+.intelSources .finding {
+  padding: 0;
+  gap: 3px;
+  flex-direction: column;
+  border: none;
+}
+.intelSources .finding h3 {
+  font-size: 14px;
+}
+.intelSources .finding p {
+  font-size: 13px;
+  color: var(--muted);
+}
+.intelSources .finding:not(.listed) svg {
+  color: inherit;
+}
+.intelSources .source details {
+  margin-top: 4px;
+}
+.intelSources .source details[open] summary {
+  margin-bottom: 7px;
+}
+@media (max-width: 960px) {
+  .intelEntry,
+  .intelTitle {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .intelEntry textarea.short {
+    flex: auto;
+  }
+  .intelSummary .intelOverview {
+    gap: 8px;
+  }
+}
+@media (max-width: 540px) {
+  .intelVerdict {
+    padding: 12px;
+    gap: 8px;
+  }
+  .intelEntry .row button.primary {
+    flex: auto;
+  }
+}

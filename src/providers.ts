@@ -112,7 +112,9 @@ export function registration(d: any) {
   const out: Evidence = {};
   for (const e of d.events || [])
     if (
-      ["registration", "expiration", "last changed"].includes(e.eventAction)
+      ["registration", "expiration", "last changed"].includes(e?.eventAction) &&
+      typeof e.eventDate === "string" &&
+      Number.isFinite(Date.parse(e.eventDate))
     ) {
       out[e.eventAction] = e.eventDate;
       if (
