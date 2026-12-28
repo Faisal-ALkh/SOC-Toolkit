@@ -40,7 +40,7 @@ export function Decoder({ send, reset }: Props) {
     [search, setSearch] = useState(""),
     [auto, setAuto] = useState(true),
     [result, setResult] = useState<Result>(),
-    [view, setView] = useState("Cleaned"),
+    [preferredView, setView] = useState("Cleaned"),
     [history, setHistory] = useState<string[]>([]),
     [flags, setFlags] = useState<string[]>([]),
     [lines, setLines] = useState(true),
@@ -54,6 +54,7 @@ export function Decoder({ send, reset }: Props) {
   const job = useJob();
   const raw = result?.text ?? "";
   const binary = result?.step.endsWith("Binary hex");
+  const view = binary ? "Hex bytes" : preferredView;
   const cleaned = useMemo(
     () =>
       clean(
@@ -84,10 +85,6 @@ export function Decoder({ send, reset }: Props) {
     if (!input) return;
     job.run<Result>({ job: "bake", input, steps: recipe }, (r) => {
       setResult(r);
-      if (r.step.endsWith("Binary hex")) {
-        setView("Hex bytes");
-        setFlags([]);
-      } else setView((v) => (v === "Hex bytes" ? "Cleaned" : v));
       record(r.history.join(" → "));
     });
   }
@@ -428,7 +425,7 @@ export function Decoder({ send, reset }: Props) {
                 <Expand />
               </button>
             </div>
-            {job.error ? (
+            {job.error && !result ? (
               <p role="alert">{job.error}</p>
             ) : result ? (
               <>
@@ -508,6 +505,7 @@ export function Decoder({ send, reset }: Props) {
             Clear
           </button>
         </div>
+        {result && job.error && <p role="alert">{job.error}</p>}
         {iocs && (
           <>
             <p role="status">{iocs.length} unique indicators in cleaned text</p>

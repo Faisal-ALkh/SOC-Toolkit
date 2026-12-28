@@ -22,6 +22,7 @@ test("quoted PowerShell arguments can contain whitespace or a trailing delimiter
 });
 
 test("binary override preserves undecodable bytes and every zero byte", () => {
+  assert.equal(decode("pwsh -enc QQAA", "Auto", "Binary").text, "41 00 00");
   assert.throws(() => decode("/wAA/g==", "Base64", "UTF-8"), /Binary/);
   const r = decode("/wAA/g==", "Base64", "Binary", 5);
   assert.deepEqual([...r.bytes], [255, 0, 0, 254]);

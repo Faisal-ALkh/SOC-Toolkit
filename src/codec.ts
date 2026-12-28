@@ -55,7 +55,7 @@ function one(input: string, f: string, e: string) {
     );
   let s = (ps ? ps[1] || ps[2] || ps[3] : input).replace(/\s/g, "");
   if (ps) {
-    e = "UTF-16LE";
+    if (e !== "Binary") e = "UTF-16LE";
     f = "Base64";
   }
   if (f === "Auto")

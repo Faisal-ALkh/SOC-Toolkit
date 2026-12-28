@@ -169,16 +169,80 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
   gap: 12px;
 }
-@container (min-width: 432px) and (max-width: 875px) {
-  .intelSummary .intelOverview:has(> div:nth-child(4)) {
+@container (min-width: 432px) and (max-width: 815px) {
+  .intelSummary
+    .intelOverview:has(.intelNetwork):has(.intelVirus):has(.intelAbuse) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .intelNetwork {
+    grid-column: 1 / -1;
+  }
+}
+@container (min-width: 816px) {
+  .intelSummary
+    .intelOverview:has(.intelNetwork):has(.intelVirus):has(.intelAbuse) {
+    grid-template-columns: 1fr 1fr 1.62fr;
   }
 }
 .intelSummary .intelOverview > div {
+  --tint: var(--blue);
   gap: 4px;
   padding: 12px 14px;
   font-variant-numeric: tabular-nums;
-  background: color-mix(in srgb, var(--well) 72%, var(--card));
+  border-color: color-mix(in srgb, var(--tint) 24%, var(--border));
+  background: linear-gradient(
+    125deg,
+    color-mix(in srgb, var(--tint) 8%, var(--well)),
+    var(--well)
+  );
+}
+.intelSummary .intelOverview .intelAbuse {
+  --tint: var(--purple);
+}
+.intelSummary .intelOverview .intelNetwork {
+  --tint: var(--teal);
+}
+.intelSummary .intelOverview .providerLink {
+  color: var(--tint, var(--blue));
+}
+.intelSummary .intelOverview .intelAffiliation {
+  --tint: var(--blue);
+  grid-column: 1/-1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 12px;
+}
+.intelAffiliation > div,
+.intelOperator,
+.intelCountry {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.intelSummary .intelOverview .intelCountry strong {
+  font-size: 14px;
+}
+.intelCountry strong svg {
+  height: 15px;
+  width: 15px;
+}
+.intelOperator + .intelCountry {
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+  margin-top: 3px;
+}
+.intelSummary
+  .intelOverview
+  .intelNetwork:has(.intelOperator):has(.intelCountry) {
+  container-type: inline-size;
+}
+@container (min-width: 344px) {
+  .intelNetwork .intelOperator + .intelCountry {
+    flex-direction: row;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+  }
 }
 .intelSummary .intelOverview small,
 .intelSummary .intelOverview h3 {

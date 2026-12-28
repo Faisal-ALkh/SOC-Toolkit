@@ -115,7 +115,20 @@ async function query(name, path, value, key) {
     const total = Object.values(stats).reduce((x,y)=>x+y,0);
     if (!total || total>10000) return unknown;
     const date = count(a.last_analysis_date) && a.last_analysis_date<=now/1000+300 ? a.last_analysis_date : 0;
-    return {status:"ok",malicious,suspicious,total,date};
+    const result = {status:"ok",malicious,suspicious,total,date};
+    if (path === "ip_addresses") {
+      const safe = v => typeof v==="string" && v.length<=180 && !v.includes(key.trim()) && !/[\p{Cc}\p{Cf}<>@]|:\/\/|token|password|api[_ -]?key|bearer\s/iu.test(v);
+      const who = typeof a.whois==="string" ? a.whois.slice(0,65536) : "";
+      const org = (who.match(/^[ \t]*org-?name[ \t]*:[ \t]*([^\r\n]+)/im) || who.match(/^[ \t]*organization[ \t]*:[ \t]*([^\r\n]+)/im))?.[1]?.trim();
+      if (safe(org) && /[a-z]/i.test(org) && !/^ORG-[A-Z0-9-]+$/i.test(org)) result.organization=org;
+      const cn = a.last_https_certificate?.subject?.CN;
+      if (safe(cn) && /^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(cn)) {
+        result.certificate=cn.toLowerCase();
+        const seen=a.last_https_certificate_date;
+        if (count(seen) && seen>0 && seen<=now/1000+300) result.observed=seen;
+      }
+    }
+    return result;
   } catch { return unavailable; }
 }
 async function reputation(req, env, headers, fail, n) {

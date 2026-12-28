@@ -113,7 +113,9 @@ function TimeRange({
       <small>
         {custom
           ? "Enter times on this device’s clock. The start is included and the end is excluded."
-          : "Each query uses the time when you run it."}
+          : t.moving
+            ? "The range ends when you run the query."
+            : "All batches use the same time range, ending when you generate them."}
       </small>
     </div>
   );
@@ -205,6 +207,7 @@ export function Sweep({
     [groups, setGroups] = useState<Group[]>([]),
     [version, setVersion] = useState(0);
   const job = useJob();
+  const extraction = useJob();
   function invalidate() {
     job.stop();
     setGroups([]);
@@ -220,6 +223,7 @@ export function Sweep({
     filter,
   ]);
   function pending() {
+    extraction.stop();
     invalidate();
     if (rows.length) setRows([]);
     setPage(0);
@@ -245,6 +249,11 @@ export function Sweep({
   const filtered =
     filter === "All" ? rows : rows.filter((x) => x.type === filter);
   const chosen = filtered.filter((x) => x.type !== "Invalid" && !x.off);
+  const effectiveTime = {
+    ...time,
+    moving:
+      time.range === "Start until now" || Math.min(c.count, chosen.length) <= 1,
+  };
   const hasDomains = chosen.some((x) => x.type === "Domain");
   const splunk = c.siem !== "Elastic";
   const pageNo = Math.min(
@@ -259,7 +268,7 @@ export function Sweep({
         if (time.range === "Custom" && !time.end)
           throw Error("Choose an end date and time or select Until now.");
       }
-      bounds(time);
+      bounds(effectiveTime);
     } catch (e) {
       problem = (e as Error).message;
     }
@@ -275,7 +284,7 @@ export function Sweep({
         job: "render",
         rows: chosen,
         c,
-        t: timed ? bounds(time) : null,
+        t: timed ? bounds(effectiveTime) : null,
         platforms: c.siem === "Both" ? ["Splunk", "Elastic"] : [c.siem],
       },
       setGroups,
@@ -340,14 +349,17 @@ export function Sweep({
         <div className="row">
           <button
             className="primary"
-            disabled={!ready || job.busy}
+            disabled={!ready || job.busy || extraction.busy}
             onClick={() =>
-              job.run<Row[]>({ input: input.current?.value, mixed }, (x) => {
-                if (!x.length) return job.err("No candidates found.");
-                setRows(x);
-                setPage(0);
-                setFilter("All");
-              })
+              extraction.run<Row[]>(
+                { input: input.current?.value, mixed },
+                (x) => {
+                  if (!x.length) return extraction.err("No candidates found.");
+                  setRows(x);
+                  setPage(0);
+                  setFilter("All");
+                },
+              )
             }
           >
             <ScanLine />
@@ -525,13 +537,15 @@ export function Sweep({
             </div>
           )}
         </div>
-        {timed && <TimeRange t={time} set={setTime} />}
+        {timed && <TimeRange t={effectiveTime} set={setTime} />}
         {splunk && c.table && <Columns c={c} patch={patch} />}
         {problem && <p role="alert">{problem}</p>}
         <div className="row">
           <button
             className="primary"
-            disabled={!chosen.length || !!problem || job.busy}
+            disabled={
+              !chosen.length || !!problem || job.busy || extraction.busy
+            }
             onClick={generate}
           >
             <Play />
@@ -540,7 +554,8 @@ export function Sweep({
           {!timed && <small>Set the time in your SIEM.</small>}
         </div>
       </section>
-      {job.busy && <p role="status">Processing…</p>}
+      {(job.busy || extraction.busy) && <p role="status">Processing…</p>}
+      {extraction.error && <p role="alert">{extraction.error}</p>}
       {job.error && <p role="alert">{job.error}</p>}
       {groups.map(({ p, queries }) => (
         <section key={p + version}>

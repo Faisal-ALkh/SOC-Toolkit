@@ -150,6 +150,35 @@ test("File lookups match MD5, SHA-1 or SHA-256 and domain lookups match the name
   });
   assert.equal(f.mock.callCount(), 4);
 });
+test("IP context only carries the organization, public certificate name and observation time", async (t) => {
+  const data = report("ip_address", sample.value);
+  const { post } = await fresh(t, async () => Response.json({ data }));
+  const query = async () =>
+    (await (await post({ ...sample, abuse: false })).json()).vt;
+  Object.assign(data.attributes, {
+    whois:
+      "Organization: Example (EX)\r\nOrgName: Example Company, Inc.\r\nAbuseEmail: avoid@example.org",
+    last_https_certificate: {
+      subject: { CN: "*.EXAMPLE.ORG", O: "Do not include" },
+    },
+    last_https_certificate_date: 1700000000,
+  });
+  assert.deepEqual(await query(), {
+    ...expected,
+    organization: "Example Company, Inc.",
+    certificate: "*.example.org",
+    observed: 1700000000,
+  });
+  data.attributes.whois =
+    "organisation: ORG-EXAMPLE-RIPE\norg-name: Example ISP";
+  data.attributes.last_https_certificate.subject.CN =
+    "https://bad.example.org?q=1";
+  assert.deepEqual(await query(), { ...expected, organization: "Example ISP" });
+  data.attributes.whois = "OrgName: " + env.VT_API_KEY;
+  data.attributes.last_https_certificate.subject.CN =
+    env.VT_API_KEY + ".example.org";
+  assert.deepEqual(await query(), expected);
+});
 test("Quota, no report, mismatched identities and exceptions never become zero scores", async (t) => {
   const replies = [
     Response.json({ data: report("ip_address", "1.1.1.1") }),

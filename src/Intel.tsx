@@ -90,6 +90,10 @@ function Overview({
       : "";
   const ipNetwork = owner?.name === "IPinfo";
   const ipLocation = !ipNetwork && country?.name === "IPinfo";
+  const sameSource = !!owner && country === owner;
+  const association = (
+    get("VirusTotal · live") || get("VirusTotal · supplied report")
+  )?.data;
   const live = cards
     .filter((x) => x.name.endsWith(" · live"))
     .map((card) => ({
@@ -102,11 +106,22 @@ function Overview({
       return !live.some((x) => x.name === "VirusTotal");
     return !live.some((x) => x.name === name);
   });
-  if (!owner && !country && !live.length && !standalone.length) return null;
+  if (
+    !owner &&
+    !country &&
+    !live.length &&
+    !standalone.length &&
+    !association?.["Registered organization"] &&
+    !association?.["Certificate domain"]
+  )
+    return null;
   return (
     <div className="intelOverview" aria-live="polite">
       {live.map(({ name, data, status }) => (
-        <div key={name}>
+        <div
+          key={name}
+          className={name === "VirusTotal" ? "intelVirus" : "intelAbuse"}
+        >
           <h3>
             <ProviderLink label={name} href={reports.get(name)} />
           </h3>
@@ -141,40 +156,75 @@ function Overview({
           )}
         </div>
       ))}
-      {owner && (
-        <div>
-          <small>
-            <Network aria-hidden /> Network ·{" "}
-            <ProviderLink
-              label={owner.name}
-              href={ipNetwork ? reports.get("IPinfo") : undefined}
-            />
-          </small>
-          <strong>
-            {owner.data?.asn} {owner.data?.["as name"]}
-          </strong>
-          <span>{owner.data?.range || owner.data?.["as domain"]}</span>
+      {(owner || country) && (
+        <div className="intelNetwork">
+          {owner && (
+            <div className="intelOperator">
+              <small>
+                <Network aria-hidden />{" "}
+                {sameSource ? "Network & country" : "Network"} ·{" "}
+                <ProviderLink
+                  label={owner.name}
+                  href={ipNetwork ? reports.get("IPinfo") : undefined}
+                />
+              </small>
+              <strong>{owner.data?.["as name"] || owner.data?.asn}</strong>
+              <span>
+                {[
+                  owner.data?.["as name"] && owner.data?.asn,
+                  owner.data?.["as domain"] || owner.data?.range,
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            </div>
+          )}
+          {country?.data && (
+            <div className="intelCountry">
+              {!sameSource && (
+                <small>
+                  <MapPin aria-hidden /> Country ·{" "}
+                  <ProviderLink
+                    label={country.name}
+                    href={ipLocation ? reports.get("IPinfo") : undefined}
+                  />
+                </small>
+              )}
+              <strong>
+                {sameSource && <MapPin aria-hidden />}
+                {country.data.country}
+              </strong>
+              {locality && (
+                <span>
+                  <span className="sr-only">Estimated city or region </span>
+                  {locality} · GeoJS
+                </span>
+              )}
+            </div>
+          )}
         </div>
       )}
-      {country?.data && (
-        <div className="intelCountry">
-          <small>
-            <MapPin aria-hidden /> Country ·{" "}
-            <ProviderLink
-              label={country.name}
-              href={ipLocation ? reports.get("IPinfo") : undefined}
-            />
-          </small>
-          <strong>
-            <span aria-hidden>{country.data.Flag}</span> {country.data.country}
-          </strong>
-          {locality ? (
-            <span>
-              <span className="sr-only">Estimated city or region </span>
-              {locality} · GeoJS
-            </span>
-          ) : (
-            country.data.continent && <span>{country.data.continent}</span>
+      {(association?.["Registered organization"] ||
+        association?.["Certificate domain"]) && (
+        <div className="intelAffiliation">
+          {association["Registered organization"] && (
+            <div>
+              <small>Registered organization · VirusTotal WHOIS</small>
+              <strong>{association["Registered organization"]}</strong>
+            </div>
+          )}
+          {association["Certificate domain"] && (
+            <div>
+              <small>
+                Certificate domain · VirusTotal
+                {association["Certificate observed"] &&
+                  " · " + association["Certificate observed"]}
+              </small>
+              <strong>{association["Certificate domain"]}</strong>
+              <span>
+                CN {association["Certificate CN"]} · Ownership unconfirmed
+              </span>
+            </div>
           )}
         </div>
       )}
@@ -509,7 +559,7 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
                 public dataset. Do not enter confidential indicators.{" "}
               </strong>
             )}
-            {!row && (ipServices.length > 0 || domainServices.length > 0) && (
+            {(ipServices.length > 0 || domainServices.length > 0) && (
               <>
                 Analyze shares{" "}
                 {[

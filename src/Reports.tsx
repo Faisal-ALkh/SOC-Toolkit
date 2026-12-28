@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { classify, type Row } from "./ioc";
-import { eligible, sensitive, type Card } from "./providers";
+import { eligible, sensitive, ipAssociations, type Card } from "./providers";
 
 type Obj = Record<string, unknown>;
 type Facts = Record<string, string>;
@@ -395,6 +395,18 @@ export function parseReport(source: string): {
       suspicious != null && total ? suspicious + " / " + total : undefined,
   });
   const votes = object(a.total_votes);
+  if (kind === "ip_address") {
+    const who = text(a.whois).slice(0, 65536);
+    Object.assign(
+      data,
+      ipAssociations({
+        organization: (who.match(/^[ \t]*org-?name[ \t]*:[ \t]*([^\r\n]+)/im) ||
+          who.match(/^[ \t]*organization[ \t]*:[ \t]*([^\r\n]+)/im))?.[1],
+        certificate: object(object(a.last_https_certificate).subject).CN,
+        observed: a.last_https_certificate_date,
+      }),
+    );
+  }
   const details: Detail = {
     kind: "VirusTotal",
     counts: facts(stats),
@@ -410,6 +422,9 @@ export function parseReport(source: string): {
       Tags: items(a.tags).join(", "),
       ASN: a.asn,
       "AS owner": a.as_owner,
+      "Registered organization": data["Registered organization"],
+      "Certificate CN": data["Certificate CN"],
+      "Certificate observed": data["Certificate observed"],
       "Registration country": a.country,
       "Network range": a.network,
       Registrar: a.registrar,

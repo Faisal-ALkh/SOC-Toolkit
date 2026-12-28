@@ -158,6 +158,45 @@ async function ipinfoEvidence(
       : "Local ranges";
   return data;
 }
+export function ipAssociations(d: Record<string, unknown>): Evidence {
+  const info: Evidence = {};
+  const company = d.organization;
+  if (
+    typeof company === "string" &&
+    company.trim() &&
+    company.length <= 180 &&
+    !/[\p{Cc}\p{Cf}<>@]|:\/\/|token|password|api[_ -]?key|bearer\s/iu.test(
+      company,
+    ) &&
+    !/^ORG-[A-Z0-9-]+$/i.test(company.trim())
+  )
+    info["Registered organization"] = company.trim();
+  const cn = d.certificate;
+  if (
+    typeof cn === "string" &&
+    cn.length <= 180 &&
+    /^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(
+      cn,
+    )
+  ) {
+    const name = cn.toLowerCase().replace(/^\*\./, "");
+    const parsed = parse(name);
+    if (parsed.isIcann && parsed.domain) {
+      info["Certificate domain"] = name;
+      info["Certificate CN"] = cn.toLowerCase();
+      if (
+        typeof d.observed === "number" &&
+        Number.isSafeInteger(d.observed) &&
+        d.observed > 0 &&
+        d.observed <= Date.now() / 1000 + 300
+      )
+        info["Certificate observed"] = new Date(d.observed * 1000)
+          .toISOString()
+          .slice(0, 10);
+    }
+  }
+  return info;
+}
 function liveEvidence(
   response: unknown,
   provider: "vt" | "abuse",
@@ -197,6 +236,7 @@ function liveEvidence(
     "Match scope": scope,
     "Malicious engines": malicious + " / " + total,
     "Suspicious engines": suspicious + " / " + total,
+    ...ipAssociations(d),
   };
   const date = d.date == null ? 0 : count("date", 253402300799);
   if (date) data["Last analysis"] = new Date(date * 1000).toISOString();
@@ -596,6 +636,10 @@ export function summary(row: Row, cards: Card[]) {
     "Reports",
     "Report window",
     "Last analysis",
+    "Registered organization",
+    "Certificate domain",
+    "Certificate CN",
+    "Certificate observed",
   ];
   for (const card of results) {
     const facts = Object.entries(card.data!).filter(

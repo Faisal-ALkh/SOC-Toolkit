@@ -415,9 +415,14 @@ test("IPinfo live uses the Worker only after Analyze and avoids a range download
   expect(calls).toEqual([]);
   await button(page, "Analyze").click();
   await expect(page.locator(".intelCountry")).toContainText("United States");
-  await expect(page.locator(".intelCountry small")).toContainText(
-    "Country · IPinfo",
+  const networkPanel = page.locator(".intelOverview > .intelNetwork");
+  await expect(networkPanel).toHaveCount(1);
+  await expect(networkPanel).toContainText("Network & country · IPinfo");
+  await expect(networkPanel).toContainText("Live fixture network");
+  await expect(networkPanel.locator(".intelCountry")).toContainText(
+    "United States",
   );
+  await expect(networkPanel.locator("a.providerLink")).toHaveCount(1);
   await expect(page.locator(".intelSources")).toBeHidden();
   await openSources(page);
   const info = card(page, "IPinfo");
@@ -536,6 +541,9 @@ test("Reputation checks disclose public sharing, wait for Analyze or Enter and s
           malicious: 1,
           suspicious: 2,
           total: 90,
+          organization: "Example Network Inc.",
+          certificate: "*.sample.example.org",
+          observed: 1700000000,
           date: Math.floor(Date.now() / 1000),
         },
         abuse: { status: "ok", score: 50, reports: 23, days: 90 },
@@ -590,6 +598,16 @@ test("Reputation checks disclose public sharing, wait for Analyze or Enter and s
   await expect(
     summary.getByText("1 / 90 malicious", { exact: true }),
   ).toBeVisible();
+  await expect(summary.locator(".intelAffiliation")).toContainText(
+    "Example Network Inc.",
+  );
+  await expect(summary.locator(".intelAffiliation")).toContainText(
+    "sample.example.org",
+  );
+  await expect(summary.locator(".intelAffiliation")).toContainText(
+    "2023-11-14",
+  );
+  await expect(summary.locator(".intelAffiliation a")).toHaveCount(0);
   await expect(summary).toContainText("50/100");
   await expect(summary).toContainText("23 reports");
   await expect(verdict).toHaveText("Suspicious");
@@ -611,6 +629,7 @@ test("Reputation checks disclose public sharing, wait for Analyze or Enter and s
   expect(calls).toHaveLength(2);
   await button(page, "Analyze").click();
   await expect(summary).toContainText("Quota exceeded");
+  await expect(summary.locator(".intelAffiliation")).toHaveCount(0);
   await inlineLink(summary, "https://www.virustotal.com/gui/file/" + hash);
   await expect(verdict).toHaveText("Unknown");
   await field(page).fill(
@@ -732,8 +751,8 @@ test("IPinfo falls back to local ranges while blocklist and PTR evidence stay in
   await expect(card(page, "IPinfo")).toContainText(
     "Local ranges · live unavailable",
   );
-  await expect(page.locator(".intelCountry small")).toContainText(
-    "Country · IPinfo",
+  await expect(page.locator(".intelNetwork")).toContainText(
+    "Network & country · IPinfo",
   );
   await expect(page.locator(".intelCountry")).not.toContainText("Example city");
   await ipLinks(page, "8.8.8.8");

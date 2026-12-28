@@ -9,31 +9,36 @@ body {
     14px/1.55 "Inter Variable",
     system-ui,
     sans-serif;
-  background: #080f1b;
+  background: #080e20;
   font-optical-sizing: auto;
 }
 .app {
-  --bg: #080f1b;
-  --side: #0c1524;
-  --card: #121f32;
-  --well: #0a1424;
-  --border: #2a3b53;
-  --control-border: #5c7392;
-  --text: #f1f6ff;
-  --muted: #acbcd3;
-  --teal: #54e5ce;
-  --blue: #77c5ff;
-  --purple: #c0adff;
-  --action: #54e5ce;
-  --on-action: #042822;
-  --shadow: 0 5px 16px #02081424, inset 0 1px #ffffff05;
+  --bg: #080e20;
+  --side: #0e162b;
+  --card: #141f37;
+  --well: #0b1429;
+  --border: #2c3d5f;
+  --control-border: #687fa6;
+  --text: #f6f9ff;
+  --muted: #b5c5e0;
+  --teal: #43e7c0;
+  --blue: #78caff;
+  --purple: #c4a6ff;
+  --action: #43e7c0;
+  --on-action: #03162a;
+  --shadow: 0 8px 24px #01041a35, inset 0 1px #ffffff08;
   --active: var(--teal);
   --width: 242px;
   color-scheme: dark;
   background:
     radial-gradient(
-      ellipse 70% 340px at 40% 0,
-      color-mix(in srgb, var(--active) 7%, transparent),
+      ellipse 68% 465px at 32% 0,
+      color-mix(in srgb, var(--active) 11%, transparent),
+      transparent
+    ),
+    radial-gradient(
+      ellipse 60% 520px at 100% 10%,
+      color-mix(in srgb, var(--purple) 9%, transparent),
       transparent
     ),
     var(--bg);
@@ -42,20 +47,20 @@ body {
   overflow-wrap: anywhere;
 }
 .light {
-  --bg: #f2f6fb;
-  --side: white;
+  --bg: #eff3fc;
+  --side: #fbfcff;
   --card: white;
-  --well: #f7f9fd;
-  --border: #d8e1ee;
-  --control-border: #798ba3;
-  --text: #102137;
-  --muted: #475d78;
-  --teal: #006f62;
-  --blue: #115faf;
-  --purple: #6841bd;
-  --action: #007469;
+  --well: #f5f8ff;
+  --border: #d2dcef;
+  --control-border: #7184a4;
+  --text: #101d3b;
+  --muted: #445575;
+  --teal: #006c61;
+  --blue: #1655bd;
+  --purple: #6932c4;
+  --action: #007268;
   --on-action: white;
-  --shadow: 0 3px 12px #12356709, 0 1px 2px #12356708;
+  --shadow: 0 8px 22px #243f810d, 0 2px 4px #243f8108;
   color-scheme: light;
 }
 [data-tool="intelligence"],
@@ -172,7 +177,12 @@ button:not(:disabled):hover {
   color: var(--teal);
 }
 button.primary {
-  background: var(--action);
+  --action: var(--active);
+  background: linear-gradient(
+    110deg,
+    var(--action),
+    color-mix(in srgb, var(--action) 82%, var(--blue))
+  );
   color: var(--on-action);
   border-color: transparent;
   font-weight: 670;
@@ -374,6 +384,7 @@ section,
 }
 .tool {
   position: relative;
+  border-color: color-mix(in srgb, var(--active) 22%, var(--border));
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -381,8 +392,8 @@ section,
   margin: 0;
   background: radial-gradient(
     ellipse at 90% -10%,
-    color-mix(in srgb, var(--active) 12%, var(--card)),
-    var(--card) 60%
+    color-mix(in srgb, var(--active) 20%, var(--card)),
+    var(--card) 69%
   );
   transition:
     border-color 160ms,

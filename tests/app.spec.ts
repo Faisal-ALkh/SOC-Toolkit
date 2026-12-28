@@ -264,6 +264,27 @@ test("Opt-in time, session-only settings, legacy defaults ignored", async ({
   await generate.click();
   await expect(output.first()).toContainText("earliest=-1h latest=now");
   await expect(output.last()).toContainText('@timestamp >= "now-1h"');
+  await page
+    .getByLabel("Indicators", { exact: true })
+    .fill("example.org example.net");
+  await page.getByRole("button", { name: "Extract IOCs" }).click();
+  await page.getByLabel("Split into").selectOption("2");
+  await generate.click();
+  await expect(output).toHaveCount(4);
+  const [a, b, c, d] = (await output.allTextContents()).map(
+    (t) => t.split("\n")[0],
+  );
+  expect(a).toBe(b);
+  expect(c).toBe(d);
+  const [, start, end] = a.match(/^earliest=(\d+) latest=(\d+)$/)!;
+  expect(+end - +start).toBe(3600);
+  const iso = (n: string) =>
+    new Date(+n * 1000).toISOString().replace(".000Z", "Z");
+  expect(c).toBe(
+    '@timestamp >= "' + iso(start) + '" AND @timestamp < "' + iso(end) + '"',
+  );
+  await page.getByLabel("Indicators", { exact: true }).fill("example.org");
+  await page.getByRole("button", { name: "Extract IOCs" }).click();
   await timed.uncheck();
   await verifyUntimed();
   await page.getByRole("button", { name: "Clear All", exact: true }).click();
@@ -300,6 +321,10 @@ test("CyberChef search, recipe order, pause, manual baking and reset", async ({
   await expect(output).toHaveCount(0);
   await btn("Bake").click();
   await expect(output).toContainText("Hello");
+  await page.getByLabel("View", { exact: true }).selectOption("Hex bytes");
+  await box.fill("SGk=");
+  await btn("Bake").click();
+  await expect(output).toContainText("48 69");
   await btn("Clear All").click();
   await expect(box).toHaveValue("");
   await expect(page.locator(".chefStep")).toHaveCount(0);
