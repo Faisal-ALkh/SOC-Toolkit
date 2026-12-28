@@ -179,6 +179,142 @@ test("IP context only carries the organization, public certificate name and obse
     env.VT_API_KEY + ".example.org";
   assert.deepEqual(await query(), expected);
 });
+test("A file response separates aliases, provider signature status, signer and counter signer chains", async (t) => {
+  const id = "a".repeat(64);
+  const data = report("file", id);
+  const { post, f } = await fresh(t, async () => Response.json({ data }));
+  const query = async () =>
+    (
+      await (
+        await post({ type: "SHA-256", value: id, vt: true, abuse: false })
+      ).json()
+    ).vt;
+  Object.assign(data.attributes, {
+    meaningful_name: "Example.exe",
+    names: [
+      "Example.exe",
+      "Copy.exe",
+      "كلمة.exe",
+      "Copy.exe",
+      "../bad.exe",
+      env.VT_API_KEY,
+      "\u202eevil.txt",
+      "<script>",
+    ],
+    signature_info: {
+      verified: "Signed",
+      signers: "Example, Inc.; Code Signing CA; Root CA",
+      "signers details": [
+        { name: "Example, Inc.", status: "Valid", serial: env.VT_API_KEY },
+      ],
+      "counter signers": "Timestamp; Timestamp CA",
+      "signing date": "01:22 PM 2/13/2021",
+      product: "Sample",
+      copyright: "© Example, Inc.",
+      company: "Example, Inc.",
+      debug: env.VT_API_KEY,
+    },
+  });
+  assert.deepEqual(await query(), {
+    ...expected,
+    name: "Example.exe",
+    names: ["Copy.exe", "كلمة.exe"],
+    verified: "Signed",
+    signerStatus: "Valid",
+    signers: ["Example, Inc.", "Code Signing CA", "Root CA"],
+    counterSigners: ["Timestamp", "Timestamp CA"],
+    signedDate: "01:22 PM 2/13/2021",
+    product: "Sample",
+    copyright: "© Example, Inc.",
+    company: "Example, Inc.",
+  });
+  data.attributes.meaningful_name = env.VT_API_KEY;
+  data.attributes.names = ["fallback.bin"];
+  data.attributes.signature_info = { verified: "Unsigned" };
+  assert.deepEqual(await query(), {
+    ...expected,
+    name: "fallback.bin",
+    verified: "Unsigned",
+  });
+  data.attributes.signature_info = {
+    "signers details": [{ name: "Signer" }],
+    "counter signers details": [{ name: "Time CA" }],
+    company: env.VT_API_KEY,
+    verified: "bearer sensitive",
+  };
+  assert.deepEqual(await query(), {
+    ...expected,
+    name: "fallback.bin",
+    signers: ["Signer"],
+    counterSigners: ["Time CA"],
+  });
+  data.attributes.names = Array.from(
+    { length: 400 },
+    (_, i) => "文".repeat(245) + i,
+  );
+  const bounded = await query();
+  assert.ok(bounded.names.length <= 100);
+  assert.ok(Buffer.byteLength(JSON.stringify(bounded)) < 65536);
+  assert.equal(f.mock.callCount(), 4);
+});
+test("Domain context uses registrant organization, issuer, TLS dates and matching public address records only", async (t) => {
+  const name = "example.org";
+  const data = report("domain", name);
+  const { post, f } = await fresh(t, async () => Response.json({ data }));
+  const query = async () =>
+    (
+      await (
+        await post({ type: "Domain", value: name, vt: true, abuse: false })
+      ).json()
+    ).vt;
+  Object.assign(data.attributes, {
+    whois:
+      "Registrar: Not the registrant\nRegistrant Organization: Example Ltd\nRegistrant email: private@example.org",
+    last_https_certificate: {
+      subject: { CN: "*.EXAMPLE.ORG", O: "Example TLS Ltd" },
+      issuer: { CN: "Example Issuer" },
+      validity: {
+        not_before: "2025-01-01 00:00:00",
+        not_after: "2026-01-01 00:00:00",
+      },
+    },
+    last_https_certificate_date: 1700000000,
+    last_dns_records: [
+      { type: "A", value: "8.8.8.8" },
+      { type: "A", value: "8.8.8.8" },
+      { type: "AAAA", value: "2001:4860:4860:0::8888" },
+      { type: "AAAA", value: "1.1.1.1" },
+      { type: "A", value: "127.0.0.1" },
+      { type: "A", value: "192.0.2.1" },
+      { type: "MX", value: "1.1.1.1" },
+      { type: "TXT", value: env.VT_API_KEY },
+      null,
+    ],
+  });
+  assert.deepEqual(await query(), {
+    ...expected,
+    organization: "Example Ltd",
+    subjectOrg: "Example TLS Ltd",
+    issuer: "Example Issuer",
+    certificate: "*.example.org",
+    observed: 1700000000,
+    validFrom: "2025-01-01 00:00:00",
+    validTo: "2026-01-01 00:00:00",
+    ips: ["8.8.8.8", "2001:4860:4860::8888"],
+  });
+  Object.assign(data.attributes, {
+    whois:
+      "Registrar: Example Ltd\nRegistrant Organization: REDACTED FOR PRIVACY",
+    last_dns_records: {},
+    last_https_certificate_date: 9999999999999,
+    last_https_certificate: {
+      subject: { CN: env.VT_API_KEY + ".example.org", O: env.VT_API_KEY },
+      issuer: { CN: "contact@example.org" },
+    },
+  });
+  assert.deepEqual(await query(), expected);
+  assert.equal(f.mock.callCount(), 2);
+});
 test("Quota, no report, mismatched identities and exceptions never become zero scores", async (t) => {
   const replies = [
     Response.json({ data: report("ip_address", "1.1.1.1") }),

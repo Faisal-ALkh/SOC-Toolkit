@@ -784,9 +784,7 @@ test("Existing provider reports render locally with no lookups and no active con
   await expect(
     page.getByText("2 malicious / 20 total engine results"),
   ).toBeVisible();
-  await expect(
-    page.getByText("Present but unverified", { exact: true }).first(),
-  ).toBeVisible();
+  await expect(page.getByText("Signed", { exact: true }).first()).toBeVisible();
   await analyze(
     page,
     JSON.stringify({
@@ -801,7 +799,7 @@ test("Existing provider reports render locally with no lookups and no active con
   await button(page, "Analyze").click();
   await expect(page.locator("progress")).toHaveAttribute("value", "23");
   await checkCompactResults(page);
-  await expect(page.locator("img")).toHaveCount(0);
+  await expect(page.locator("main img")).toHaveCount(0);
   expect(calls).toEqual([]);
 });
 
@@ -950,4 +948,141 @@ test("Full address and domain list results are separate even when one list fails
   ]);
   expect(calls).toEqual([]);
   await checkStorage(page);
+});
+
+test("File identity and signature are independent of the verdict, with aliases collapsed", async ({
+  page,
+}) => {
+  const name = "VuzeBittorrentClientInstaller.exe";
+  const names = Array.from(
+    { length: 53 },
+    (_, i) => "alternate-" + i + "-".repeat(84) + ".exe",
+  );
+  await intercept(page, async (r, url) => {
+    if (url.href !== reputationURL.href) return r.abort();
+    return r.fulfill({
+      headers,
+      json: {
+        vt: {
+          status: "ok",
+          total: 90,
+          suspicious: 0,
+          malicious: 1,
+          name,
+          names: [name, ...names, names[0]],
+          verified: "Signed",
+          signers: ["Azureus Software, Inc.", "VeriSign"],
+          counterSigners: ["Symantec"],
+          signedDate: "10:42 PM 02/13/2016",
+          product: "Vuze Stub Installer",
+          signerStatus: "Certificate chain is not time valid.",
+        },
+      },
+    });
+  });
+  await page.goto("./#intelligence");
+  await expect(field(page)).toHaveCSS("resize", "none");
+  await analyze(page, "abc2".repeat(16));
+  const profile = page.locator(".intelProfile");
+  for (const value of [
+    name,
+    "Signed by Azureus Software, Inc.",
+    "not time valid",
+    "Vuze Stub Installer",
+    "02/13/2016",
+  ])
+    await expect(profile).toContainText(value);
+  await expect(profile.getByText("Signed", { exact: true })).toBeVisible();
+  await expect(page.locator(".intelVerdict h3")).toHaveText("Suspicious");
+  const aliases = profile.locator("details").filter({ hasText: "Other names" });
+  await expect(aliases.locator("summary")).toHaveText("Other names (53)");
+  await expect(aliases.locator("li").first()).toBeHidden();
+  await aliases.locator("summary").click();
+  await expect(aliases.locator("li")).toHaveCount(53);
+  await aliases.getByRole("searchbox").fill("alternate-51");
+  await expect(aliases.locator("li")).toHaveCount(1);
+  await profile.getByText("Signature & file details").click();
+  await expect(profile.getByText("Symantec")).toBeVisible();
+  await analyze(page, "beef".repeat(16));
+  await expect(aliases.locator("summary")).toBeVisible();
+  await expect(aliases.locator("li").first()).toBeHidden();
+  await field(page).fill("example.org");
+  await expect(profile).toHaveCount(0);
+});
+test("Domains and URL hosts distinguish registration, certificate, resolved IPs and network", async ({
+  page,
+}) => {
+  const sent: string[] = [];
+  const calls = await intercept(page, async (r, u) => {
+    if (u.href === reputationURL.href) {
+      sent.push(r.request().postData()!);
+      return r.fulfill({
+        headers,
+        json: {
+          vt: {
+            status: "ok",
+            total: 90,
+            suspicious: 0,
+            malicious: 0,
+            organization:
+              sent.length === 1 ? "Example Registrant" : "628983377a05fb4c",
+            certificate: "*.example.org",
+            issuer: "Example CA",
+            validFrom: "2025-10-01",
+            validTo: "2026-10-01",
+            subjectOrg: "Example Subject",
+            ips: ["8.8.8.8", "1.1.1.1"],
+          },
+        },
+      });
+    }
+    if (u.hostname === "dns.google")
+      return r.fulfill({
+        headers,
+        json: {
+          Status: 0,
+          Answer: [
+            { type: 1, data: "10.0.0.1" },
+            { type: 1, data: "8.8.8.8" },
+            { type: 28, data: "2606:4700:4700::1111" },
+          ],
+        },
+      });
+    if (u.href === ipinfoURL.href) {
+      expect(r.request().postData()).toBe("8.8.8.8");
+      return r.fulfill({
+        headers,
+        json: { ip: "8.8.8.8", asn: "AS15169", as_name: "Google LLC" },
+      });
+    }
+    return r.abort();
+  });
+  await page.goto("./#intelligence");
+  for (const input of [
+    "example.org",
+    "https://example.org/private?token=fixture",
+  ]) {
+    await analyze(page, input);
+    const profile = page.locator(".intelProfile");
+    for (const value of [
+      "Example Subject",
+      "*.example.org",
+      "Example CA",
+      "2026-10-01",
+      "Google LLC",
+      "2606:4700:4700::1111",
+      "1.1.1.1",
+    ])
+      await expect(profile).toContainText(value);
+    await expect(profile).not.toContainText("628983377a05fb4c");
+    if (input === "example.org")
+      await expect(profile).toContainText("Example Registrant");
+    else await expect(profile).not.toContainText("Example Registrant");
+    await inlineLink(profile, "https://ipinfo.io/8.8.8.8");
+  }
+  expect(calls.filter((u) => u.hostname === "dns.google")).toHaveLength(10);
+  expect(calls.filter((u) => u.href === ipinfoURL.href)).toHaveLength(2);
+  expect([...calls.map((u) => u.href), ...sent].join(" ")).not.toMatch(
+    /private|fixture/,
+  );
 });

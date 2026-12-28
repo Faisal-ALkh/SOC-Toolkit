@@ -227,14 +227,12 @@ header {
   letter-spacing: -0.6px;
   gap: 11px;
 }
-.brand svg {
-  width: 34px;
-  height: 34px;
-  padding: 5px;
+.brand img,
+.aboutBrand img {
+  flex: none;
   border-radius: 10px;
-  background: var(--action);
-  color: var(--on-action);
-  stroke-width: 2;
+  background: black;
+  box-shadow: 0 0 0 1px var(--border);
 }
 nav {
   padding: 20px 12px;
@@ -275,7 +273,45 @@ nav a[aria-current] {
 nav.bottom {
   margin-top: auto;
   border-top: 1px solid var(--border);
-  padding-block: 15px;
+  padding-block: 15px 8px;
+}
+.authorCredit {
+  font-size: 12px;
+  padding: 4px 12px 18px 24px;
+}
+.aboutTools {
+  padding-block: 0;
+}
+.aboutTools > div {
+  padding: 20px 2px;
+}
+.aboutTools > div + div {
+  border-top: 1px solid var(--border);
+}
+.aboutTools p {
+  max-width: 80ch;
+  margin: 0;
+  line-height: 1.65;
+}
+.aboutBrand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.aboutBrand strong {
+  font-size: 20px;
+  letter-spacing: -0.03em;
+}
+.aboutTools h2 {
+  margin: 0 0 7px;
+  font-size: 16px;
+}
+.aboutTools h2 a {
+  color: var(--active);
+}
+.aboutTools h2 a svg:last-child {
+  width: 15px;
+  height: 15px;
 }
 header {
   color: var(--muted);
@@ -657,6 +693,7 @@ dt {
     --width: 74px;
   }
   .mini aside span,
+  .mini .authorCredit,
   .mini nav small {
     display: none;
   }
@@ -722,6 +759,10 @@ dt {
     padding-inline-start: 14px;
     font-size: 18px;
     gap: 7px;
+  }
+  .brand img {
+    width: 36px;
+    height: 36px;
   }
   input:not([type="checkbox"], [type="range"]),
   textarea,

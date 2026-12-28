@@ -46,7 +46,9 @@ export function Settings({ c, patch }: Props) {
           trigger scanning and appear in its public dataset. Cloudflare handles
           these checks and sends public IPs to AbuseIPDB and IPinfo. GeoJS can
           receive public IPs, Google can receive IPs or hostnames, and
-          registries can receive domains. URL paths and files stay local.
+          registries can receive domains. With DNS and live IPinfo enabled,
+          IPinfo checks the first public IP resolved for a hostname. URL paths
+          and files stay local.
         </p>
         {list(["vtLive", "abuseLive", "ipinfoLive", "geo", "dns", "rdap"])}
       </section>

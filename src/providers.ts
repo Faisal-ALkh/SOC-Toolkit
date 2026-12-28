@@ -127,7 +127,10 @@ async function workerRequest(
       redirect: "error",
     },
   );
-  const text = await readResponse(response, 4096);
+  const text = await readResponse(
+    response,
+    endpoint === "reputation" ? 65536 : 4096,
+  );
   signal.throwIfAborted();
   return JSON.parse(text);
 }
@@ -158,19 +161,24 @@ async function ipinfoEvidence(
       : "Local ranges";
   return data;
 }
+function organization(raw: unknown) {
+  if (
+    typeof raw !== "string" ||
+    raw.length > 180 ||
+    /[\p{Cc}\p{Cf}<>@]|:\/\/|token|password|api[_ -]?key|bearer\s/iu.test(raw)
+  )
+    return "";
+  const name = raw.trim();
+  return /redact|withheld|not disclosed|data protected|^(?:n\/a|none|null|unknown|ORG-[A-Z0-9-]+|[a-f0-9-]{12,})$/i.test(
+    name,
+  )
+    ? ""
+    : name;
+}
 export function ipAssociations(d: Record<string, unknown>): Evidence {
   const info: Evidence = {};
-  const company = d.organization;
-  if (
-    typeof company === "string" &&
-    company.trim() &&
-    company.length <= 180 &&
-    !/[\p{Cc}\p{Cf}<>@]|:\/\/|token|password|api[_ -]?key|bearer\s/iu.test(
-      company,
-    ) &&
-    !/^ORG-[A-Z0-9-]+$/i.test(company.trim())
-  )
-    info["Registered organization"] = company.trim();
+  const company = organization(d.organization);
+  if (company) info["Registered organization"] = company;
   const cn = d.certificate;
   if (
     typeof cn === "string" &&
@@ -197,10 +205,86 @@ export function ipAssociations(d: Record<string, unknown>): Evidence {
   }
   return info;
 }
+export function signatureState(status: string, evidence: boolean) {
+  if (/^(unsigned|not signed|unsigned file)$/i.test(status))
+    return "Explicitly unsigned";
+  if (
+    /invalid|revoked|expired|not (?:time )?valid|bad signature|digest mismatch/i.test(
+      status,
+    )
+  )
+    return "Invalid";
+  if (/^(valid|verified|signed file,?\s+valid signature)$/i.test(status))
+    return "Verified by provider";
+  if (/^signed$/i.test(status)) return "Signed";
+  return evidence || /unverified|not verified/i.test(status)
+    ? "Present but unverified"
+    : "Unknown";
+}
+
+function metadata(d: Record<string, unknown>, type: string): Evidence {
+  if (type.startsWith("IP")) return ipAssociations(d);
+  const value = (x: unknown) =>
+    typeof x === "string" &&
+    x.length <= 255 &&
+    !/[\p{Cc}\p{Cf}<>]|:\/\/|(?:token|password|api[_ -]?key)\s*[:=]|bearer\s/iu.test(
+      x,
+    )
+      ? x.trim()
+      : "";
+  const list = (x: unknown) =>
+    Array.isArray(x)
+      ? [...new Set(x.slice(0, 100).map(value).filter(Boolean))]
+      : [];
+  const out: Evidence = {};
+  if (type === "Domain") {
+    Object.assign(out, ipAssociations(d));
+    for (const [k, label] of [
+      ["issuer", "Certificate issuer"],
+      ["subjectOrg", "Certificate organization"],
+      ["validFrom", "Valid from"],
+      ["validTo", "Valid until"],
+    ]) {
+      const field = value(d[k]);
+      if (field) out[label] = field;
+    }
+    const ips = list(d.ips).filter(
+      (x) => /^[a-f0-9:.]+$/i.test(x) && classify(x).type.startsWith("IP"),
+    );
+    if (ips.length) out["Observed IPs"] = ips.join("\n");
+    return out;
+  }
+  const names = list(d.names).filter((n) => !/[\\/]/.test(n));
+  const name = value(d.name) || names[0];
+  const other = names.filter((n) => n !== name);
+  if (name) out["File name"] = name;
+  if (other.length) out["Other names"] = other.join("\n");
+  for (const [k, label] of [
+    ["company", "Company"],
+    ["product", "Product"],
+    ["copyright", "Copyright"],
+    ["signedDate", "Date signed"],
+    ["signerStatus", "Signer certificate"],
+    ["verified", "Verification result"],
+  ]) {
+    const field = value(d[k]);
+    if (field) out[label] = field;
+  }
+  const signers = list(d.signers),
+    counters = list(d.counterSigners);
+  if (signers.length) out.Signers = signers.join("\n");
+  if (counters.length) out["Counter signers"] = counters.join("\n");
+  out["Digital signature"] = signatureState(
+    value(d.verified),
+    Boolean(signers.length || counters.length || out["Date signed"]),
+  );
+  return out;
+}
 function liveEvidence(
   response: unknown,
   provider: "vt" | "abuse",
   scope: string,
+  type: string,
 ): Evidence {
   const unavailable = () => {
     throw Error("Unavailable");
@@ -236,7 +320,7 @@ function liveEvidence(
     "Match scope": scope,
     "Malicious engines": malicious + " / " + total,
     "Suspicious engines": suspicious + " / " + total,
-    ...ipAssociations(d),
+    ...metadata(d, type),
   };
   const date = d.date == null ? 0 : count("date", 253402300799);
   if (date) data["Last analysis"] = new Date(date * 1000).toISOString();
@@ -260,7 +344,12 @@ function liveChecks(host: Row, c: Config, url: boolean): Plan[] {
           signal,
         ));
         signal.throwIfAborted();
-        return liveEvidence(result, provider, url ? "URL host only" : type);
+        return liveEvidence(
+          result,
+          provider,
+          url ? "URL host only" : type,
+          type,
+        );
       },
     });
   }
@@ -293,6 +382,11 @@ export function registration(d: any) {
     for (const role of ["registrar", "registrant"])
       if (e.roles?.includes(role)) {
         const card = e.vcardArray?.[1] || [];
+        if (role === "registrant") {
+          const org = card.find((x: any) => x?.[0] === "org")?.[3];
+          const label = organization(Array.isArray(org) ? org[0] : org);
+          if (label) out.registrantOrg = label;
+        }
         const name = card.find((x: any) => x[0] === "fn")?.[3] || e.handle;
         if (name) out[role] = String(name);
         const country = card.find((x: any) => x[0] === "adr")?.[3]?.[6];
@@ -494,42 +588,69 @@ export function plan(row: Row, c: Config, full = false) {
           : undefined,
     });
     const root = "https://dns.google/resolve?name=" + v + "&type=";
+    let dns: Promise<Evidence> | undefined;
+    function resolve(signal: AbortSignal) {
+      return (dns ??= (async () => {
+        const records: Evidence = {};
+        const result = await Promise.allSettled(
+          ["A", "AAAA", "MX", "TXT", "CNAME"].map(async (type) => {
+            const d = await read(root + type, signal);
+            if (d.Status === 3) return;
+            if (d.Status !== 0) throw Error("Unavailable");
+            const values = (d.Answer || [])
+              .filter(
+                (x: any) =>
+                  typeof x?.data === "string" &&
+                  !/[\r\n]/.test(x.data) &&
+                  x.type ===
+                    (
+                      { A: 1, AAAA: 28, MX: 15, TXT: 16, CNAME: 5 } as Record<
+                        string,
+                        number
+                      >
+                    )[type],
+              )
+              .map((x: any) => x.data);
+            if (values.length) records[type] = values.join("\n");
+          }),
+        );
+        const failed = result.filter((x) => x.status === "rejected");
+        if (failed.length === 5) throw failed[0].reason;
+        if (failed.length)
+          records["Incomplete response"] =
+            failed.length + " record types unavailable";
+        return records;
+      })());
+    }
     plans.push({
       name: "Google Public DNS",
       link: root + "A",
       status: c.dns ? "Loading" : "Disabled",
-      get: c.dns
-        ? async (signal) => {
-            const records: Evidence = {};
-            const result = await Promise.allSettled(
-              ["A", "AAAA", "MX", "TXT", "CNAME"].map(async (type) => {
-                const d = await read(root + type, signal);
-                if (d.Status !== 0 && d.Status !== 3)
-                  throw Error("Unavailable");
-                const values = (d.Answer || [])
-                  .filter(
-                    (x: any) =>
-                      x.type ===
-                      (
-                        { A: 1, AAAA: 28, MX: 15, TXT: 16, CNAME: 5 } as Record<
-                          string,
-                          number
-                        >
-                      )[type],
-                  )
-                  .map((x: any) => x.data);
-                if (values.length) records[type] = values.join("\n");
-              }),
-            );
-            const failed = result.filter((x) => x.status === "rejected");
-            if (failed.length === 5) throw failed[0].reason;
-            if (failed.length)
-              records["Incomplete response"] =
-                failed.length + " record types unavailable";
-            return records;
-          }
-        : undefined,
+      get: c.dns ? resolve : undefined,
     });
+    if (c.dns && (c.ipinfoLive || c.ipinfo)) {
+      check("Host network · IPinfo", "https://ipinfo.io/", async (signal) => {
+        const records = await resolve(signal);
+        signal.throwIfAborted();
+        for (const type of ["A", "AAAA"]) {
+          for (const value of records[type]?.split("\n") || []) {
+            if (!/^[a-f0-9:.]{2,45}$/i.test(value)) continue;
+            const address = classify(value);
+            if (
+              address.type !== (type === "A" ? "IPv4" : "IPv6") ||
+              (type === "A" && address.value !== value) ||
+              !eligible(address)
+            )
+              continue;
+            const data = await ipinfoEvidence(address.value, c, signal);
+            return Object.keys(data).length
+              ? { ...data, address: address.value }
+              : {};
+          }
+        }
+        return {};
+      });
+    }
   }
   return plans.concat(liveChecks(host, c, row.type === "URL"));
 }
@@ -542,6 +663,7 @@ export async function lookup(
     [
       "DB-IP Lite",
       "IPinfo",
+      "Host network · IPinfo",
       "IPsum",
       "CINS Army",
       "Feodo Tracker",
@@ -613,6 +735,8 @@ export function summary(row: Row, cards: Card[]) {
     "as name",
     "range",
     "hostname",
+    "address",
+    "registrantOrg",
     "registrar",
     "registration",
     "A",
@@ -636,6 +760,14 @@ export function summary(row: Row, cards: Card[]) {
     "Reports",
     "Report window",
     "Last analysis",
+    "File name",
+    "Digital signature",
+    "Date signed",
+    "Signers",
+    "Product",
+    "Certificate issuer",
+    "Certificate organization",
+    "Observed IPs",
     "Registered organization",
     "Certificate domain",
     "Certificate CN",
@@ -712,7 +844,9 @@ export function summary(row: Row, cards: Card[]) {
     );
   if (cards.some((x) => x.data?.["List check"]))
     lines.push("Lists may overlap. A missing entry cannot establish safety.");
-  for (const card of results.filter((x) => x.name.startsWith("IPinfo")))
+  for (const card of results.filter(
+    (x) => x.name.startsWith("IPinfo") || x.name === "Host network · IPinfo",
+  ))
     lines.push(card.data!.dataset || "IP data by IPinfo · https://ipinfo.io/");
   if (results.some((x) => x.name === "DB-IP Lite"))
     lines.push("IP Geolocation by DB-IP · https://db-ip.com/");

@@ -1,5 +1,7 @@
 import { baseURL } from "./target";
 import { test, expect } from "@playwright/test";
+const toolNames = ["IOC Intelligence", "CyberChef", "IOC Sweep Generator"];
+const credit = "Made by Faisal.ALkherayef";
 test("dashboard, keyboard navigation, type filters, query generation and clipboard fallback", async ({
   page,
 }) => {
@@ -24,13 +26,25 @@ test("dashboard, keyboard navigation, type filters, query generation and clipboa
     .evaluate((node: HTMLLinkElement) => node.href);
   expect(icon).toBe(baseURL + "soc-toolkit.svg");
   expect((await page.request.get(icon)).status()).toBe(200);
+  const logo = page.locator(".brand img");
+  await expect(logo).toBeVisible();
+  expect(await logo.evaluate((img: HTMLImageElement) => img.src)).toBe(icon);
+  await expect
+    .poll(() => logo.evaluate((img: HTMLImageElement) => img.naturalWidth))
+    .toBeGreaterThan(0);
+  await expect(page.locator(".tool h2")).toHaveText(toolNames);
+  await expect(page.locator('nav[aria-label="Tools"] a')).toHaveText([
+    "Dashboard",
+    ...toolNames,
+  ]);
+  await expect(page.locator("aside").getByText(credit)).toBeVisible();
   await page.screenshot({ path: "test-results/dashboard.png" });
   await page.keyboard.press("Tab");
   await expect(page.getByText("Skip to content")).toBeFocused();
-  await page.keyboard.press("Alt+1");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-    "IOC Sweep Generator",
-  );
+  for (const [i, name] of toolNames.entries()) {
+    await page.keyboard.press("Alt+" + (i + 1));
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(name);
+  }
   await page.reload();
   const btn = (name: string) => page.getByRole("button", { name, exact: true });
   await page
@@ -89,7 +103,13 @@ test("mobile layout, light mode, malformed input, decoder to sweep", async ({
   });
   await page.goto("./");
   await page.getByLabel("Switch theme").click();
-  await page.locator(".tool").last().click();
+  await page.getByRole("button", { name: "Toggle sidebar" }).click();
+  await expect(page.locator("aside").getByText(credit)).toBeVisible();
+  await page.getByRole("link", { name: "About", exact: true }).click();
+  await expect(page.locator("main").getByText(credit)).toBeVisible();
+  await expect(page.locator(".aboutTools h2")).toHaveText(toolNames);
+  await page.goto("./#dashboard");
+  await page.locator('.tool[href="#decoder"]').click();
   const box = page.getByLabel("Original", { exact: true });
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("CyberChef");
   await page.getByRole("button", { name: "Try Auto Decode" }).click();

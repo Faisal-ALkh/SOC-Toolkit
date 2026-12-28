@@ -17,7 +17,8 @@ const file = (extra: Record<string, unknown> = {}) =>
 test("VT signature status is independent of product company and detection counts", () => {
   for (const [status, result] of [
     ["", "Unknown"],
-    ["signed", "Present but unverified"],
+    ["signed", "Signed"],
+    ["Signed file, valid signature", "Verified by provider"],
     ["Invalid", "Invalid"],
     ["unsigned", "Explicitly unsigned"],
     ["Verified", "Verified by provider"],

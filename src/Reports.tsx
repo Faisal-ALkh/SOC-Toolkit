@@ -1,6 +1,12 @@
 import { useState } from "react";
 import { classify, type Row } from "./ioc";
-import { eligible, sensitive, ipAssociations, type Card } from "./providers";
+import {
+  eligible,
+  sensitive,
+  ipAssociations,
+  signatureState,
+  type Card,
+} from "./providers";
 
 type Obj = Record<string, unknown>;
 type Facts = Record<string, string>;
@@ -219,22 +225,10 @@ function signature(info: Obj) {
       text(info.signers) ||
       text(info.signer) ||
       chain.find((c) => c.Role === "signers details")?.Subject;
-  const result = /^(unsigned|not signed)$/i.test(status)
-    ? "Explicitly unsigned"
-    : /invalid|revoked|expired|not (?:time )?valid|bad signature|digest mismatch/i.test(
-          status,
-        )
-      ? "Invalid"
-      : /^(valid|verified)$/i.test(status)
-        ? "Verified by provider"
-        : status.toLowerCase() === "signed" ||
-            signer ||
-            chain.length ||
-            info["signing date"] ||
-            info.CDHash ||
-            /unverified|not verified/i.test(status)
-          ? "Present but unverified"
-          : "Unknown";
+  const result = signatureState(
+    status,
+    Boolean(signer || chain.length || info["signing date"] || info.CDHash),
+  );
   const fields = facts({
     "Digital signature": result,
     "Verification result": status,
@@ -513,7 +507,13 @@ function Facts({ fields }: { fields: Facts }) {
     </dl>
   );
 }
-function Searchable({ label, items }: { label: string; items: string[] }) {
+export function Searchable({
+  label,
+  items,
+}: {
+  label: string;
+  items: string[];
+}) {
   const [filter, setFilter] = useState("");
   const visible = items.filter((item) =>
     item.toLowerCase().includes(filter.toLowerCase()),

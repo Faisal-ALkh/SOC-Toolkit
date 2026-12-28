@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { parseReport, ReportDetails } from "./Reports";
+import { parseReport, ReportDetails, Searchable } from "./Reports";
 import {
   Search,
   ExternalLink,
@@ -69,12 +69,186 @@ function ProviderLink({ label, href }: { label: string; href?: string }) {
   );
 }
 
+function FileProfile({ data: d }: { data: Evidence }) {
+  const names = d["Other names"]?.split("\n") || [];
+  const signer = d.Signers?.split("\n")[0];
+  const details: Evidence = {};
+  for (const key of [
+    "Verification result",
+    "Signer certificate",
+    "Signers",
+    "Counter signers",
+    "Company",
+    "Copyright",
+  ]) {
+    if (d[key] && d[key] !== d["Digital signature"] && d[key] !== signer)
+      details[key] = d[key];
+  }
+  return (
+    <div className="intelProfile">
+      <div className="profileGrid">
+        <div>
+          <small>File name · VirusTotal</small>
+          <strong>{d["File name"] || "Unknown"}</strong>
+          {d.Product && <span>{d.Product}</span>}
+        </div>
+        <div>
+          <small>Digital signature · VirusTotal</small>
+          <strong>{d["Digital signature"]}</strong>
+          {signer && (
+            <span>
+              {["Signed", "Verified by provider"].includes(
+                d["Digital signature"],
+              )
+                ? "Signed by"
+                : "Reported signer"}{" "}
+              <b>{signer}</b>
+            </span>
+          )}
+          {d["Date signed"] && <span>Date signed · {d["Date signed"]}</span>}
+        </div>
+      </div>
+      {d["Signer certificate"] && !/^valid$/i.test(d["Signer certificate"]) && (
+        <p className="signerNote">
+          Signer certificate · {d["Signer certificate"]}
+        </p>
+      )}
+      {!!Object.keys(details).length && (
+        <details>
+          <summary>Signature &amp; file details</summary>
+          <Facts data={details} />
+        </details>
+      )}
+      {!!names.length && <Searchable label="Other names" items={names} />}
+    </div>
+  );
+}
+
+function AddressList({
+  label,
+  addresses,
+}: {
+  label: string;
+  addresses: string[];
+}) {
+  if (!addresses.length) return null;
+  return (
+    <div>
+      <small>{label}</small>
+      <strong className="profileAddresses">
+        {addresses.slice(0, 3).join("\n")}
+      </strong>
+      {addresses.length > 3 && (
+        <details>
+          <summary>{addresses.length - 3} more IPs</summary>
+          <span className="profileAddresses">
+            {addresses.slice(3).join("\n")}
+          </span>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function HostProfile({ cards }: { cards: Card[] }) {
+  const get = (name: string) => cards.find((x) => x.name === name)?.data;
+  const vt = get("VirusTotal · live") || {};
+  const dns = get("Google Public DNS");
+  const network = get("Host network · IPinfo");
+  const registrant =
+    vt["Registered organization"] || get("Registry RDAP")?.registrantOrg;
+  const subject = vt["Certificate organization"];
+  const current = [
+    ...new Set(
+      [dns?.A, dns?.AAAA].flatMap(
+        (answer, i) =>
+          answer
+            ?.split("\n")
+            .filter(
+              (ip) =>
+                /^[a-f0-9:.]+$/i.test(ip) &&
+                classify(ip).type === (i ? "IPv6" : "IPv4"),
+            ) || [],
+      ),
+    ),
+  ];
+  const historical =
+    vt["Observed IPs"]?.split("\n").filter((ip) => !current.includes(ip)) || [];
+  const certificate = vt["Certificate CN"];
+  const issuer = vt["Certificate issuer"];
+  const dates = [vt["Valid from"], vt["Valid until"]].map((x) =>
+    x?.slice(0, 10),
+  );
+  if (
+    !registrant &&
+    !subject &&
+    !issuer &&
+    !certificate &&
+    !current.length &&
+    !historical.length
+  )
+    return null;
+  return (
+    <div className="intelProfile">
+      <div className="profileGrid">
+        <div>
+          <small>
+            {registrant
+              ? "Registered organization · " +
+                (vt["Registered organization"]
+                  ? "VirusTotal WHOIS"
+                  : "Registry RDAP")
+              : subject
+                ? "Certificate organization · VirusTotal"
+                : "Registered organization"}
+          </small>
+          <strong>{registrant || subject || "Not disclosed"}</strong>
+          {network?.address && (network["as name"] || network.asn) && (
+            <span>
+              Network ·{" "}
+              <ProviderLink
+                label="IPinfo"
+                href={"https://ipinfo.io/" + network.address}
+              />
+              <br />
+              {network["as name"] || network.asn} · {network.address}
+            </span>
+          )}
+        </div>
+        {(certificate || issuer || subject) && (
+          <div>
+            <small>TLS certificate · VirusTotal</small>
+            {certificate && <strong>{certificate}</strong>}
+            {registrant && subject && (
+              <span>Subject organization · {subject}</span>
+            )}
+            {issuer && <span>Issuer · {issuer}</span>}
+            {dates[0] && dates[1] && (
+              <span>Validity · {dates.join(" – ")}</span>
+            )}
+            {vt["Certificate observed"] && (
+              <span>Observed · {vt["Certificate observed"]}</span>
+            )}
+          </div>
+        )}
+        <AddressList label="Current IPs · Google DNS" addresses={current} />
+        <AddressList
+          label="Other observed IPs · VirusTotal"
+          addresses={historical}
+        />
+      </div>
+    </div>
+  );
+}
+
 function Overview({
   cards,
   reports,
+  isHost,
 }: {
   cards: Card[];
   reports: Map<string, string>;
+  isHost: boolean;
 }) {
   const get = (name: string) => cards.find((x) => x.name === name);
   const ipinfo = get("IPinfo");
@@ -91,9 +265,9 @@ function Overview({
   const ipNetwork = owner?.name === "IPinfo";
   const ipLocation = !ipNetwork && country?.name === "IPinfo";
   const sameSource = !!owner && country === owner;
-  const association = (
-    get("VirusTotal · live") || get("VirusTotal · supplied report")
-  )?.data;
+  const association = isHost
+    ? undefined
+    : (get("VirusTotal · live") || get("VirusTotal · supplied report"))?.data;
   const live = cards
     .filter((x) => x.name.endsWith(" · live"))
     .map((card) => ({
@@ -264,7 +438,7 @@ function Assessment({ result }: { result: ReturnType<typeof verdict> }) {
 }
 
 function Source({ card: x, report }: { card: Card; report?: string }) {
-  const credit = x.name === "IPinfo" && x.data?.dataset;
+  const credit = x.name.endsWith("IPinfo") && x.data?.dataset;
   const manual =
     !x.name.includes("supplied report") &&
     !x.time &&
@@ -331,7 +505,7 @@ function Source({ card: x, report }: { card: Card; report?: string }) {
             <a href={x.link} rel="noreferrer noopener" target="_blank">
               {x.name === "DB-IP Lite"
                 ? "IP Geolocation by DB-IP"
-                : x.name.startsWith("IPinfo")
+                : x.name.endsWith("IPinfo")
                   ? "IP data by IPinfo"
                   : reputationFeeds.includes(x.name)
                     ? "Feed source"
@@ -450,6 +624,16 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
   const info = row ? inspect(row) : {},
     report = row ? summary(row, cards) : "";
   const signature = attached?.card.data?.["Digital signature"];
+  const fileData = cards.find(
+    (x) => x.name === "VirusTotal · live" && x.data?.["Digital signature"],
+  )?.data;
+  const isHost =
+    !!row &&
+    !attached &&
+    (row.type === "Domain" ||
+      (row.type === "URL" &&
+        !!row.host &&
+        classify(row.host).type === "Domain"));
   if (signature) info["Digital signature"] = signature;
   const restricted =
     row &&
@@ -554,23 +738,26 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
           <small className="ipDisclosure" id="intelDisclosure">
             {c.vtLive && (
               <strong>
-                Analyze sends eligible IPs, domains, URL hosts and file hashes
-                to VirusTotal. Queries can trigger scanning and appear in its
-                public dataset. Do not enter confidential indicators.{" "}
+                Analyze sends public IPs, hostnames and file hashes to
+                VirusTotal. Queries can trigger scanning and appear in its
+                public dataset. Keep confidential data out.{" "}
               </strong>
             )}
             {(ipServices.length > 0 || domainServices.length > 0) && (
               <>
-                Analyze shares{" "}
+                Analyze sends{" "}
                 {[
                   ipServices.length > 0 &&
-                    "public IPs with " + ipServices.join(", "),
+                    "public IPs to " + ipServices.join(", "),
                   domainServices.length > 0 &&
-                    "domains with " + domainServices.join(" and "),
+                    "domains to " + domainServices.join(" and "),
                 ]
                   .filter(Boolean)
                   .join(" and ")}
                 .{" "}
+                {c.dns &&
+                  c.ipinfoLive &&
+                  "IPinfo also checks one resolved public IP. "}
               </>
             )}
             <a href="#settings">Manage live lookups</a>
@@ -612,14 +799,17 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
               </span>
             </div>
             <Assessment result={result} />
-            <Overview cards={cards} reports={reports} />
+            <Overview cards={cards} reports={reports} isHost={isHost} />
+            {fileData && <FileProfile key={row.value} data={fileData} />}
+            {isHost && <HostProfile key={row.value} cards={cards} />}
             {report
               .split("\n")
               .filter((x) => x.startsWith("Sources disagree"))
               .map((x) => (
                 <p key={x}>{x}</p>
               ))}
-            {(!row.type.startsWith("IP") || row.scope !== "Public") &&
+            {!fileData &&
+              (!row.type.startsWith("IP") || row.scope !== "Public") &&
               (row.type === "URL" || row.type === "Domain" ? (
                 <details>
                   <summary>{row.type} details</summary>

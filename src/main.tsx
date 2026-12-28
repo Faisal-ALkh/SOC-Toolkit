@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowUpRight,
-  ShieldCheck,
   PanelLeft,
   LayoutDashboard,
   Settings2,
@@ -14,7 +13,6 @@ import {
   Moon,
   Trash2,
   ChevronRight,
-  Command,
 } from "lucide-react";
 import { defaults, sessionDefaults, type Config } from "./config";
 import { Settings } from "./settings";
@@ -24,6 +22,8 @@ import { Decoder } from "./Decoder";
 import "@fontsource-variable/inter/index.css";
 import "./style.css";
 import "./chef.css";
+const credit = "Made by Faisal.ALkherayef";
+const logo = "./soc-toolkit.svg";
 const pages = [
   {
     id: "dashboard",
@@ -32,20 +32,14 @@ const pages = [
     description: "Choose a tool to start your investigation.",
   },
   {
-    id: "sweep",
-    title: "IOC Sweep Generator",
-    icon: ScanLine,
-    description:
-      "Paste indicators or logs to build Splunk and Elastic searches.",
-    tags: ["SPL", "KQL"],
-  },
-  {
     id: "intelligence",
     title: "IOC Intelligence",
     icon: SearchCode,
     description:
       "Check an IP, domain, URL or file hash and see the evidence behind its verdict.",
     tags: ["IP", "Domain", "URL", "Hash"],
+    about:
+      "Analyze an IP address, domain, URL or file hash against reputation lists and the sources enabled in Settings. Open Sources to compare the evidence. An Unknown verdict means there is too little evidence to decide whether an indicator is safe.",
   },
   {
     id: "decoder",
@@ -54,6 +48,18 @@ const pages = [
     description:
       "Build a recipe to decode text, clean logs and extract indicators in your browser.",
     tags: ["Recipes", "Base64", "Hex"],
+    about:
+      "Combine operations to decode Base64, hex or URL text and clean logs in your browser. Inspect the output without running it. Send extracted indicators to IOC Sweep Generator to replace its current input.",
+  },
+  {
+    id: "sweep",
+    title: "IOC Sweep Generator",
+    icon: ScanLine,
+    description:
+      "Paste indicators or logs to build Splunk and Elastic searches.",
+    tags: ["SPL", "KQL"],
+    about:
+      "Extract indicators from text, filter by type and generate Splunk SPL or Elastic KQL. Split long searches into batches or add a time range. Copy each query into your SIEM and check the selected indexes and time picker before running it.",
   },
   {
     id: "settings",
@@ -175,10 +181,10 @@ function App() {
   }
   function reset(i: number) {
     setKeys((a) => a.map((v, j) => (j === i ? v + 1 : v)));
-    if (i === 1) setSeed("");
+    if (pages[i].id === "sweep") setSeed("");
   }
   function send(v: string) {
-    reset(1);
+    reset(3);
     setSeed(v);
     location.hash = "sweep";
   }
@@ -304,7 +310,7 @@ function App() {
           }}
           aria-label="SOC Toolkit"
         >
-          <ShieldCheck />
+          <img src={logo} width="42" height="42" alt="" />
           <span>
             SOC <b>Toolkit</b>
           </span>
@@ -317,6 +323,7 @@ function App() {
         <nav aria-label="Workspace" className="bottom">
           {[4, 5].map(nav)}
         </nav>
+        <small className="authorCredit">{credit}</small>
       </aside>
       <div className="workspace" inert={mobile}>
         <header>
@@ -392,46 +399,42 @@ function App() {
             </div>
           )}
           <div hidden={page !== 1}>
+            <Intel key={keys[1]} c={c} reset={() => reset(1)} />
+          </div>
+          <div hidden={page !== 2}>
+            <Decoder key={keys[2]} send={send} reset={() => reset(2)} />
+          </div>
+          <div hidden={page !== 3}>
             <Sweep
-              key={keys[1]}
+              key={keys[3]}
               c={c}
               patch={patch}
               seed={seed}
-              reset={() => reset(1)}
+              reset={() => reset(3)}
             />
-          </div>
-          <div hidden={page !== 2}>
-            <Intel key={keys[2]} c={c} reset={() => reset(2)} />
-          </div>
-          <div hidden={page !== 3}>
-            <Decoder key={keys[3]} send={send} reset={() => reset(3)} />
           </div>
           {page === 4 && <Settings key={keys[4]} c={c} patch={patch} />}
           {page === 5 && (
-            <section>
-              <h2>
-                <Command /> Investigation workflow
-              </h2>
-              <p>
-                Paste indicators into IOC Sweep or send them from CyberChef.
-                Sending indicators replaces the current Sweep input.
-              </p>
-              <h3>Search scope</h3>
-              <p>
-                Copy each search into the matching SIEM. Check the selected
-                indexes and time picker. Searches use the default searchable
-                fields. Elastic domain wildcards can also match parts of longer
-                names.
-              </p>
-              <h3>Evidence</h3>
-              <p>
-                Malicious indicates strong direct evidence. Suspicious indicates
-                a risk worth investigating. Unknown means the evidence is
-                insufficient. Reports reflect their own coverage and collection
-                dates. A missing report or zero detections cannot establish
-                safety. Registration records identify registry contacts, who may
-                differ from the operator or hosting provider.
-              </p>
+            <section className="aboutTools">
+              <div className="aboutBrand">
+                <img src={logo} width="56" height="56" alt="" />
+                <div>
+                  <strong>SOC Toolkit</strong>
+                  <p>{credit}</p>
+                </div>
+              </div>
+              {pages.slice(1, 4).map(({ id, title, about, icon: Icon }) => (
+                <div key={id} data-tool={id}>
+                  <h2>
+                    <a href={"#" + id}>
+                      <Icon aria-hidden />
+                      {title}
+                      <ArrowUpRight aria-hidden />
+                    </a>
+                  </h2>
+                  <p>{about}</p>
+                </div>
+              ))}
             </section>
           )}
         </main>

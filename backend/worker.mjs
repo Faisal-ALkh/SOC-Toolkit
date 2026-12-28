@@ -128,6 +128,51 @@ async function query(name, path, value, key) {
         if (count(seen) && seen>0 && seen<=now/1000+300) result.observed=seen;
       }
     }
+    if (path === "files" || path === "domains") {
+      const clean = v => typeof v==="string" && v.length<=255 && !v.toLowerCase().includes(key.trim().toLowerCase()) && !/[\p{Cc}\p{Cf}<>@]|:\/\/|(?:token|password|api[_ -]?key)\s*[:=]|bearer\s/iu.test(v) ? v.trim() : "";
+      const put = (k,v) => { const s=clean(v); if (s) result[k]=s; };
+      const list = v => Array.isArray(v) ? v.slice(0,300) : [];
+      if (path === "files") {
+        const info = a.signature_info || {};
+        const file = v => clean(v) && !/[\\/]/.test(v) ? v.trim() : "";
+        const names = new Set(list(a.names).map(file).filter(Boolean));
+        put("name",file(a.meaningful_name) || names.values().next().value);
+        names.delete(result.name);
+        let budget=12000;
+        const other=[...names].slice(0,100).filter(s=>(budget-=s.length)>=0);
+        if (other.length) result.names=other;
+        for (const k of ["verified","product","copyright","company"]) put(k,info[k]);
+        put("signedDate",info["signing date"]);
+        put("signerStatus",info["signers details"]?.[0]?.status);
+        for (const [k,prop] of [["signers","signers"],["counterSigners","counter signers"]]) {
+          const v=info[prop];
+          const chain=typeof v==="string" ? v.slice(0,4096).split(";") : list(v);
+          const labels=chain.map(clean).filter(Boolean);
+          const details=list(info[prop+" details"]).map(x=>clean(x?.name)).filter(Boolean);
+          const entries=(labels.length ? labels : details).slice(0,10);
+          if (entries.length) result[k]=entries;
+        }
+      } else {
+        const who=typeof a.whois==="string" ? a.whois.slice(0,65536) : "";
+        const org=clean(who.match(/^[ \t]*registrant[ \t]+organi[sz]ation[ \t]*:[ \t]*([^\r\n]+)/im)?.[1]);
+        if (org && !/redact|withheld|not disclosed|data protected|^n\/a$|^none$|^null$/i.test(org)) result.organization=org;
+        const cert=a.last_https_certificate || {};
+        const cn=clean(cert.subject?.CN);
+        if (/^(?:\*\.)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i.test(cn)) result.certificate=cn.toLowerCase();
+        put("issuer",clean(cert.issuer?.CN) || cert.issuer?.O);
+        put("subjectOrg",cert.subject?.O);
+        put("validFrom",cert.validity?.not_before);
+        put("validTo",cert.validity?.not_after);
+        const seen=a.last_https_certificate_date;
+        if (count(seen) && seen>0 && seen<=now/1000+300) result.observed=seen;
+        const ips=new Set();
+        for (const record of list(a.last_dns_records)) {
+          const ip=address(clean(record?.value));
+          if (ip && record.type===(ip.includes(":")?"AAAA":"A")) ips.add(ip);
+        }
+        if (ips.size) result.ips=[...ips].slice(0,32);
+      }
+    }
     return result;
   } catch { return unavailable; }
 }

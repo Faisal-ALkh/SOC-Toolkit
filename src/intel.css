@@ -6,6 +6,7 @@
   gap: 12px;
 }
 .intelEntry textarea.short {
+  resize: none;
   flex: 1;
   height: 48px;
   min-height: 44px;
@@ -164,6 +165,75 @@
 }
 .intelSummary {
   container-type: inline-size;
+}
+.intelProfile {
+  margin-top: 12px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--teal) 24%, var(--border));
+  border-radius: 10px;
+  background: linear-gradient(
+    120deg,
+    color-mix(in srgb, var(--teal) 6%, var(--well)),
+    var(--well)
+  );
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.profileGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 218px), 1fr));
+  gap: 14px 22px;
+}
+.profileGrid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.profileGrid small {
+  color: var(--teal);
+  font-weight: 600;
+  font-size: 13px;
+}
+.profileGrid strong {
+  font-size: 16px;
+  letter-spacing: -0.015em;
+}
+.profileGrid span {
+  color: var(--muted);
+}
+.profileGrid b {
+  color: var(--text);
+}
+.profileGrid .profileAddresses {
+  font:
+    14px/1.6 ui-monospace,
+    Consolas,
+    monospace;
+  white-space: pre-line;
+}
+.intelProfile details {
+  border: 0;
+  border-top: 1px solid var(--border);
+  padding: 9px 0 0;
+  margin: 10px 0 0;
+}
+.intelProfile summary {
+  color: var(--text);
+}
+.intelProfile label {
+  margin-top: 12px;
+}
+.intelProfile ul {
+  padding-left: 22px;
+  max-height: 260px;
+  overflow: auto;
+  line-height: 1.8;
+}
+.intelProfile .signerNote {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 13px;
 }
 .intelSummary .intelOverview {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
