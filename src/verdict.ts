@@ -200,7 +200,7 @@ export function verdict(row: Row, cards: Card[]): Verdict {
     };
   const reason = misses.length
     ? "No matches in " + countLists(misses.length) + ". Safety is unconfirmed."
-    : live.some((x) => x.data)
+    : live.some((x) => x.data && !x.data["Engine results"])
       ? "No positive reputation signals. Safety is unconfirmed."
       : live.length
         ? "No usable reputation reports. Safety is unconfirmed."

@@ -39,7 +39,10 @@ export function render(
       /[\p{Cc}*]/u.test(value) ||
       (spl && /[\x60$]/.test(value))
     )
-      throw Error("Unsupported search literal. Check " + value.slice(0, 120));
+      throw Error(
+        "Unsupported search literal. Deselect this indicator in Review indicators or edit the input: " +
+          value.slice(0, 120),
+      );
     if (!spl && type === "Domain") {
       if (!/^[a-z0-9.-]+$/i.test(value)) throw Error("Invalid domain.");
       return "*" + value + "*";
@@ -47,11 +50,11 @@ export function render(
     return '"' + value.replace(/["\\]/g, "\\$&") + '"';
   });
   const group = "(" + clauses.join(" OR ") + ")";
-  let prefix = "";
+  let prefix = spl ? "index=* " : "";
   if (t) {
     const relative = t.moving && t.relative;
     if (spl)
-      prefix =
+      prefix +=
         "earliest=" +
         (relative ? "-" + relative : t.start) +
         " latest=" +

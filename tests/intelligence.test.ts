@@ -241,6 +241,25 @@ test("Live reputation handles independent detections, misses and limits without 
   assert.equal(verdict(classify(ip), invalid).label, "Unknown");
   assert.ok(invalid.every((p) => !p.data));
 });
+test("Metadata-only records do not count as clean scans", async (t) => {
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({
+      vt: {
+        status: "incomplete",
+        name: "example.exe",
+        malicious: 0,
+        suspicious: 0,
+        total: 3,
+      },
+    }),
+  );
+  const hash = "ab12".repeat(16);
+  const cards = await retrieve(hash);
+  assert.equal(cards[0].data?.["File name"], "example.exe");
+  assert.equal(cards[0].data?.["Malicious engines"], undefined);
+  assert.equal(verdict(classify(hash), cards).label, "Unknown");
+  assert.match(verdict(classify(hash), cards).reason, /No usable/);
+});
 test("GeoJS omits absent information and validates identity", () => {
   assert.throws(() => geoInfo({ ip: "8.8.8.8" }, "1.1.1.1"));
   const out = geoInfo(

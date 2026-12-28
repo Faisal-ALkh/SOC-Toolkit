@@ -89,7 +89,7 @@ test("Private and internal values stay in unfielded searches", () => {
   const rows = extract("192.168.0.1 fc00::1 app.corp");
   assert.equal(
     render("Splunk", rows, defaults, null),
-    '("192.168.0.1" OR "fc00::1" OR "app.corp")',
+    'index=* ("192.168.0.1" OR "fc00::1" OR "app.corp")',
   );
   assert.equal(
     render("Elastic", rows, defaults, null),

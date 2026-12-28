@@ -39,7 +39,9 @@ On a clean Linux runner use `npx playwright install --with-deps chromium`. On Wi
 
 With 192.0.2.10 and example.org the default [Splunk](https://help.splunk.com/en/splunk-enterprise/search/search-manual/10.4/specify-time-ranges/specify-time-modifiers-in-your-search) search is
 
-    ("192.0.2.10" OR "example.org")
+    index=* ("192.0.2.10" OR "example.org")
+
+Every Splunk batch starts with `index=*`. This searches the non-internal indexes available to your role. Replace the wildcard with a narrower index name when appropriate. Time modifiers follow the index, and IOC terms stay grouped together. Copy and run each batch separately.
 
 The corresponding [Kibana KQL](https://www.elastic.co/docs/reference/query-languages/kql) search is
 

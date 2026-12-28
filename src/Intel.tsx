@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { parseReport, ReportDetails, Searchable } from "./Reports";
 import {
   Search,
@@ -29,7 +29,7 @@ import {
   type Card,
 } from "./providers";
 import { Code, Select } from "./ui";
-import type { Config } from "./config";
+import { sources, type Config, type Source } from "./config";
 import { verdict, listed, reputationFeeds } from "./verdict";
 import "./intel.css";
 function Facts({ data }: { data: Evidence }) {
@@ -339,6 +339,8 @@ function Overview({
           )}
           {!data ? (
             <strong>{status === "Loading" ? "Checking…" : status}</strong>
+          ) : data["Engine results"] ? (
+            <strong>{data["Engine results"]}</strong>
           ) : data["Abuse confidence"] ? (
             <>
               <strong>{data["Abuse confidence"]} abuse confidence</strong>
@@ -564,9 +566,17 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
     [error, setError] = useState("");
   const [attached, setAttached] = useState<ReturnType<typeof parseReport>>();
   const ref = useRef<AbortController | null>(null);
-  useEffect(() => () => ref.current?.abort(), []);
+  // Settings can change while DNS is still waiting to start an IPinfo lookup.
+  const enabled = (Object.keys(sources) as Source[])
+    .filter((key) => c[key])
+    .join(",");
+  useLayoutEffect(() => {
+    if (ref.current) clear();
+    return () => ref.current?.abort();
+  }, [enabled]);
   function clear() {
     ref.current?.abort();
+    ref.current = null;
     setAttached(undefined);
     setCards([]);
     setRow(undefined);

@@ -150,14 +150,16 @@ async function query(name, path, value, key) {
     } else if (path === "ip_addresses") {
       if (d.type!=="ip_address" || address(d.id)!==address(value)) return unavailable;
     } else if (d.type!=="domain" || d.id!==value) return unavailable;
-    const stats = a.last_analysis_stats;
-    if (!stats) return unknown;
-    const {malicious,suspicious} = stats;
-    if (!count(malicious) || !count(suspicious) || !Object.values(stats).every(count)) return unavailable;
-    const total = Object.values(stats).reduce((x,y)=>x+y,0);
-    if (!total || total>10000) return unknown;
-    const date = count(a.last_analysis_date) && a.last_analysis_date<=now/1000+300 ? a.last_analysis_date : 0;
-    const result = {status:"ok",malicious,suspicious,total,date};
+    const stats = a.last_analysis_stats || {};
+    const result = {status:"incomplete"};
+    const {malicious,suspicious,harmless=0,undetected=0} = stats;
+    if (count(malicious) && count(suspicious) && Object.values(stats).every(count)) {
+      const total = Object.values(stats).reduce((x,y)=>x+y,0);
+      if (malicious+suspicious+harmless+undetected>0 && total<=10000) {
+        const date = count(a.last_analysis_date) && a.last_analysis_date<=now/1000+300 ? a.last_analysis_date : 0;
+        Object.assign(result,{status:"ok",malicious,suspicious,total,date});
+      }
+    }
     if (path === "ip_addresses") {
       const safe = v => typeof v==="string" && v.length<=180 && !v.includes(key.trim()) && !/[\p{Cc}\p{Cf}<>@]|:\/\/|token|password|api[_ -]?key|bearer\s/iu.test(v);
       const who = typeof a.whois==="string" ? a.whois.slice(0,65536) : "";

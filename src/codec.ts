@@ -26,6 +26,25 @@ function base(b: Uint8Array) {
     s += String.fromCharCode(...b.subarray(i, i + 16384));
   return btoa(s);
 }
+export function encodeBytes(bytes: Uint8Array, format: string) {
+  if (format === "Encode Hex") return hex(bytes);
+  if (format === "URL Encode") {
+    return Array.from(bytes, (n) =>
+      n < 128
+        ? encodeURIComponent(String.fromCharCode(n))
+        : "%" + hexTable[n].toUpperCase(),
+    ).join("");
+  }
+  if (format === "Encode Base64URL")
+    return base(bytes)
+      .replace(/\+/g, "-")
+      .replace(/\//g, "_")
+      .replace(/=+$/, "");
+  if (format === "Encode Base64") return base(bytes);
+  throw Error(
+    "Binary output needs an encoding step or a text character encoding.",
+  );
+}
 function one(input: string, f: string, e: string) {
   if (f === "Plain text") {
     return {
@@ -35,18 +54,8 @@ function one(input: string, f: string, e: string) {
     };
   }
   if (f.startsWith("Encode")) {
-    const bytes = encode(input, e),
-      b = base(bytes);
-    return {
-      bytes,
-      text:
-        f === "Encode Hex"
-          ? hex(bytes)
-          : f.endsWith("URL")
-            ? b.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
-            : b,
-      step: f,
-    };
+    const bytes = encode(input, e);
+    return { bytes, text: encodeBytes(bytes, f), step: f };
   }
   const ps =
     (f === "Auto" || f === "Base64") &&

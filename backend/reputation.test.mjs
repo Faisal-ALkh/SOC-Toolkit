@@ -315,6 +315,28 @@ test("Domain context uses registrant organization, issuer, TLS dates and matchin
   assert.deepEqual(await query(), expected);
   assert.equal(f.mock.callCount(), 2);
 });
+test("Missing or failed engine scans retain verified metadata without inventing detection counts", async (t) => {
+  const data = report("domain", "example.org");
+  data.attributes.last_https_certificate = { subject: { CN: "*.example.org" } };
+  const { post } = await fresh(t, async () => Response.json({ data }));
+  for (const stats of [
+    undefined,
+    {},
+    { malicious: 0, suspicious: 0, timeout: 66 },
+    { malicious: 0, suspicious: 0, "type-unsupported": 12, failure: 2 },
+  ]) {
+    data.attributes.last_analysis_stats = stats;
+    const r = await post({
+      ...sample,
+      type: "Domain",
+      value: data.id,
+      abuse: false,
+    });
+    assert.deepEqual(await r.json(), {
+      vt: { status: "incomplete", certificate: "*.example.org" },
+    });
+  }
+});
 test("Quota, no report, mismatched identities and exceptions never become zero scores", async (t) => {
   const replies = [
     Response.json({ data: report("ip_address", "1.1.1.1") }),

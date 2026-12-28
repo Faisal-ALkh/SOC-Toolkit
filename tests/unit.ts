@@ -28,7 +28,7 @@ const tableLine = "| table _time src_ip dest_ip action host";
 test("Riyadh custom interval renders exact SPL and Discover KQL acceptance examples", () => {
   assert.equal(
     render("Splunk", sample, withTable, riyadh),
-    'earliest=1797282000 latest=1797541200\n("192.0.2.10" OR "example.org")\n' +
+    'index=* earliest=1797282000 latest=1797541200\n("192.0.2.10" OR "example.org")\n' +
       tableLine,
   );
   assert.equal(
@@ -62,7 +62,7 @@ test("Unrestricted, relative and start-until-now ranges use platform-specific sy
   const rel = bounds({ ...initial, range: "15m", moving: true });
   assert.match(
     render("Splunk", sample, defaults, rel),
-    /earliest=-15m latest=now/,
+    /^index=\* earliest=-15m latest=now/,
   );
   assert.match(
     render(
@@ -87,7 +87,7 @@ test("Unrestricted, relative and start-until-now ranges use platform-specific sy
   assert.equal(from?.end, 1797541200);
   assert.match(
     render("Splunk", sample, defaults, from),
-    /^earliest=1797282000 latest=now/,
+    /^index=\* earliest=1797282000 latest=now/,
   );
   assert.match(render("Elastic", sample, defaults, from), /@timestamp < "now"/);
 });
@@ -123,7 +123,10 @@ for (const n of [0, 1, 3, 10, 100, 1000, 10000])
           const c = withTable;
           const spl = render("Splunk", group, c, t),
             kql = render("Elastic", group, c, t);
-          assert.ok(spl.startsWith("earliest=1797454800 latest=1797541200\n("));
+          assert.ok(
+            spl.startsWith("index=* earliest=1797454800 latest=1797541200\n("),
+          );
+          assert.equal(spl.match(/index=\*/g)?.length, 1);
           assert.ok(spl.endsWith("\n" + tableLine));
           assert.ok(
             kql.startsWith(
@@ -153,10 +156,10 @@ test("Batch size limits and empty selections", () => {
   assert.throws(() => table({ ...withTable, columns: [] }));
   assert.throws(() => table({ ...withTable, columns: ["host | head 1"] }));
 });
-test("No field names in default searches", () => {
+test("Only Splunk adds an index scope, and IOC terms stay unfielded", () => {
   assert.equal(
     render("Splunk", sample, defaults, null),
-    '("192.0.2.10" OR "example.org")',
+    'index=* ("192.0.2.10" OR "example.org")',
   );
   assert.equal(
     render("Elastic", sample, defaults, null),
@@ -537,7 +540,10 @@ test("Email and SHA-512 are always quoted", () => {
   for (const p of ["Splunk", "Elastic"] as const)
     assert.equal(
       render(p, rows, defaults, null),
-      '("user@example.org" OR "' + "abcd".repeat(32) + '")',
+      (p === "Splunk" ? "index=* " : "") +
+        '("user@example.org" OR "' +
+        "abcd".repeat(32) +
+        '")',
     );
 });
 test("A disabled source never schedules a request, public input requires explicit lookup", () => {

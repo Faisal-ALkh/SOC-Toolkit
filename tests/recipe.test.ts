@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { bake, maxSteps } from "../src/recipe.ts";
+import { extract } from "../src/ioc.ts";
 
 test("recipes chain, skip, reverse and preserve Unicode", () => {
   const sample = "hello 🙂\n";
@@ -54,5 +55,51 @@ test("recipes support bounded nested decoding, cleanup and clear errors", () => 
   assert.throws(
     () => bake("x", Array(maxSteps + 1).fill({ op: "Reverse" })),
     /20 steps/,
+  );
+});
+
+test("Defang preserves URLs for IOC extraction and Sweep handoff", () => {
+  const url = "https://example.org/report.csv?id=1.2#section.3";
+  const result = bake(url, [{ op: "Defang" }]).text;
+  assert.equal(result, "hxxps://example[.]org/report.csv?id=1.2#section.3");
+  assert.deepEqual(
+    extract(result, true).map((row) => row.value),
+    [url],
+  );
+  const pair =
+    "https://a.b:pass.word@example.org:443/path[.]v1,https://example.net/v.2";
+  const protectedPair =
+    "hxxps://a.b:pass.word@example[.]org:443/path[.]v1,hxxps://example[.]net/v.2";
+  assert.equal(bake(pair, [{ op: "Defang" }]).text, protectedPair);
+  assert.equal(bake(protectedPair, [{ op: "Refang" }]).text, pair);
+  assert.equal(
+    bake("hxxps[:]//example[.]org/x example(.)net 192[.]0[.]2[.]1", [
+      { op: "Refang" },
+    ]).text,
+    "https://example.org/x example.net 192.0.2.1",
+  );
+});
+
+test("Binary step passes bytes to encoders and rejects incompatible text operations", () => {
+  const binary = { op: "From Hex", charset: "Binary" };
+  assert.equal(bake("FF", [binary, { op: "To Base64" }]).text, "/w==");
+  assert.equal(bake("FF", [binary, { op: "To Base64URL" }]).text, "_w");
+  assert.equal(
+    bake("/wAA/g==", [
+      { op: "From Base64", charset: "Binary" },
+      { op: "To Hex" },
+    ]).text,
+    "ff 00 00 fe",
+  );
+  const encoded = bake("00 ff 41 20", [
+    binary,
+    { op: "Reverse", disabled: true },
+    { op: "URL Encode" },
+  ]);
+  assert.equal(encoded.text, "%00%FFA%20");
+  assert.equal(new TextDecoder().decode(encoded.bytes), encoded.text);
+  assert.throws(
+    () => bake("FF", [binary, { op: "Uppercase" }]),
+    /Step 2.*Binary output/,
   );
 });

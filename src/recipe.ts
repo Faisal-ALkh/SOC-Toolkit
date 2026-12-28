@@ -1,4 +1,4 @@
-import { clean, decode } from "./codec";
+import { clean, decode, encodeBytes } from "./codec";
 
 export const groups = {
   Decode: [
@@ -49,6 +49,27 @@ export type Step = {
 export function strings(text: string) {
   return (text.match(/[^\p{Cc}\p{Cf}\p{Cs}\uFFFD]{4,}/gu) || []).join("\n");
 }
+function changeIndicators(text: string, defang: boolean) {
+  const dot = defang ? "[.]" : ".";
+  // Sweep restores separators in the host only. Keep credentials, paths,
+  // queries and fragments intact, including literal "[.]" in a path.
+  return text.replace(
+    /\bh(?:tt|xx)p(s?)(?::|\[:\])\/\/([^\s"<>/?#,;]+)([/?#](?:[^\s"<>;,]|[,;](?!h(?:tt|xx)ps?(?::|\[:\])\/\/))*)?|\[\.\]|\(\.\)|\./gi,
+    (_, secure, authority, suffix = "") => {
+      if (!authority) return dot;
+      const start = authority.lastIndexOf("@") + 1;
+      const host = authority.slice(start).replace(/\[\.\]|\(\.\)|\./g, dot);
+      return (
+        (defang ? "hxxp" : "http") +
+        secure +
+        "://" +
+        authority.slice(0, start) +
+        host +
+        suffix
+      );
+    },
+  );
+}
 function transform(s: string, op: string) {
   if (groups.Cleanup.includes(op)) return clean(s, [op]);
   switch (op) {
@@ -69,11 +90,8 @@ function transform(s: string, op: string) {
     case "Readable strings":
       return strings(s);
     case "Defang":
-      return s
-        .replace(/\bhttp(?=s?:\/\/)/gi, "hxxp")
-        .replace(/(?<!\[)\.(?!\])/g, "[.]");
     case "Refang":
-      return s.replace(/\bhxxp(?=s?:\/\/)/gi, "http").replace(/\[\.\]/g, ".");
+      return changeIndicators(s, op === "Defang");
     default:
       throw Error("Unknown operation");
   }
@@ -89,6 +107,14 @@ export function bake(input: string, steps: Step[]) {
     if (item.disabled) continue;
     const op = item.op;
     try {
+      if (step.endsWith("Binary hex")) {
+        // The hexadecimal preview is only a display of the previous bytes.
+        step = formats[op] ?? op;
+        text = encodeBytes(bytes, step);
+        bytes = new TextEncoder().encode(text);
+        history.push(step);
+        continue;
+      }
       if (text.length > 500000)
         throw Error("The previous step produced more than 500,000 characters.");
       if (Object.hasOwn(formats, op)) {

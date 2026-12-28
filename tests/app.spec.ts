@@ -66,7 +66,7 @@ test("dashboard, keyboard navigation, type filters, query generation and clipboa
   await expect(btn("Copied")).toBeVisible();
   await expect(page.locator("article pre")).toHaveCount(4);
   await expect(page.locator("article").first()).toContainText(
-    '("192.0.2.10" OR "example.org")',
+    'index=* ("192.0.2.10" OR "example.org")',
   );
   await expect(page.locator("article").nth(2)).toContainText(
     '("192.0.2.10" OR *example.org*)',
@@ -170,7 +170,7 @@ test.describe("Local date selection", () => {
     await button("Generate queries").click();
     const output = page.locator("article pre");
     await expect(output.first()).toContainText(
-      "earliest=1797282000 latest=1797541200",
+      "index=* earliest=1797282000 latest=1797541200",
     );
     await expect(output.first()).toContainText(
       "| table _time dest_ip action host",
@@ -273,7 +273,7 @@ test("Opt-in time, session-only settings, legacy defaults ignored", async ({
     await generate.click();
     await expect(output).toHaveCount(2);
     expect(await output.allTextContents()).toEqual([
-      '("example.org")',
+      'index=* ("example.org")',
       "(*example.org*)",
     ]);
   };
@@ -296,7 +296,7 @@ test("Opt-in time, session-only settings, legacy defaults ignored", async ({
   );
   expect(a).toBe(b);
   expect(c).toBe(d);
-  const [, start, end] = a.match(/^earliest=(\d+) latest=(\d+)$/)!;
+  const [, start, end] = a.match(/^index=\* earliest=(\d+) latest=(\d+)$/)!;
   expect(+end - +start).toBe(3600);
   const iso = (n: string) =>
     new Date(+n * 1000).toISOString().replace(".000Z", "Z");
@@ -316,6 +316,85 @@ test("Opt-in time, session-only settings, legacy defaults ignored", async ({
   await expect(page.getByLabel("Registry RDAP", { exact: true })).toBeChecked();
 });
 
+test("Each Splunk copy is scoped once, including Copy All and table batches", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: async (s: string) => {
+          document.documentElement.dataset.copied = s;
+        },
+      },
+    });
+  });
+  await page.goto("./#sweep");
+  const field = (name: string) => page.getByLabel(name, { exact: true });
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await field("SIEM").selectOption("Splunk");
+  await field("Indicators").fill(
+    "10.1.2.3 example.org 2001:db8::1 8ed4b4ed952526d89899e723f3488de4",
+  );
+  await button("Extract IOCs").click();
+  await field("Split into").selectOption("2");
+  await field("Include results table").check();
+  await button("Generate queries").click();
+  const queries = [
+    'index=* ("10.1.2.3" OR "example.org")',
+    'index=* ("2001:db8::1" OR "8ed4b4ed952526d89899e723f3488de4")',
+  ].map((q) => q + "\n| table _time src_ip dest_ip action host");
+  await expect(page.locator("article pre")).toHaveText(queries);
+  await button("Copy All").click();
+  await expect(page.locator("html")).toHaveAttribute(
+    "data-copied",
+    queries.join("\n\n\n"),
+  );
+  await button("Copy").nth(1).click();
+  await expect(page.locator("html")).toHaveAttribute("data-copied", queries[1]);
+});
+test("Sweep normalizes derived hosts and isolates SIEM errors without partial batches", async ({
+  page,
+}) => {
+  await page.goto("./#sweep");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await page
+    .getByLabel("Indicators", { exact: true })
+    .fill(
+      "https://example.org./a https://example.org/$test https://example.net/b",
+    );
+  await button("Extract IOCs").click();
+  await page.locator(".sweep-review > summary").click();
+  await page
+    .getByLabel("Select https://example.net/b", { exact: true })
+    .uncheck();
+  await page.getByText(/Additional hosts from URLs/).click();
+  await button("Include hosts").click();
+  await expect(page.getByText(/Additional hosts from URLs/)).toHaveCount(0);
+  await expect(page.getByText("3 selected")).toBeVisible();
+  await page.getByLabel("Split into", { exact: true }).selectOption("2");
+  await button("Generate queries").click();
+  await expect(page.getByRole("alert")).toContainText(
+    "Splunk query unavailable",
+  );
+  await expect(page.locator("article pre")).toHaveCount(2);
+  await expect(page.locator("article pre").first()).toContainText(
+    "https://example.org/$test",
+  );
+  await expect(page.locator("article pre").last()).toHaveText(
+    "(*example.org*)",
+  );
+  await page
+    .getByLabel("Select https://example.org/$test", { exact: true })
+    .uncheck();
+  await button("Generate queries").click();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator("article pre")).toHaveCount(4);
+  await expect(page.locator("article pre").nth(1)).toHaveText(
+    'index=* ("example.org")',
+  );
+});
 test("CyberChef search, recipe order, pause, manual baking and reset", async ({
   page,
 }) => {

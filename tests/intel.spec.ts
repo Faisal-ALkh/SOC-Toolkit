@@ -1189,6 +1189,40 @@ test("CIRCL works independently and distinguishes no match from failures", async
   expect(calls).toHaveLength(4);
 });
 
+test("Disabling IPinfo during DNS cancels the old lookup and preserves the indicator", async ({
+  page,
+}) => {
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => (release = resolve));
+  const calls = await intercept(page, async (r, url) => {
+    if (url.hostname !== "dns.google") return r.abort();
+    const ipv4 = url.searchParams.get("type") === "A";
+    if (ipv4) await pending;
+    return r.fulfill({
+      headers,
+      json: { Status: 0, Answer: ipv4 ? [{ type: 1, data: "8.8.8.8" }] : [] },
+    });
+  });
+  await page.goto("./#settings");
+  await page.getByLabel("IPinfo ranges", { exact: true }).uncheck();
+  await page.goto("./#intelligence");
+  await analyze(page, "example.org");
+  await expect
+    .poll(() => calls.filter((u) => u.hostname === "dns.google").length)
+    .toBe(5);
+  await button(page, "Switch theme").click();
+  await expect(page.locator(".intelSummary")).toBeVisible();
+  await page.goto("./#settings");
+  await page.getByLabel("IPinfo live", { exact: true }).uncheck();
+  release();
+  await page.goto("./#intelligence");
+  await expect(field(page)).toHaveValue("example.org");
+  await expect(page.locator(".intelSummary")).toHaveCount(0);
+  await button(page, "Analyze").click();
+  await expect(page.locator(".intelProfile")).toContainText("8.8.8.8");
+  expect(calls.some((u) => u.href === ipinfoURL.href)).toBe(false);
+});
+
 test("Domains and URL hosts distinguish registration, certificate, resolved IPs and network", async ({
   page,
 }) => {

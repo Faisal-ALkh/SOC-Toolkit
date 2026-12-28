@@ -8,13 +8,18 @@ self.onmessage = ({ data: d }) => {
     else if (d.job === "render") {
       const batches = split(d.rows, d.c.count);
       self.postMessage(
-        d.platforms.map((p: "Splunk" | "Elastic") => ({
-          p,
-          queries: batches.map((rows) => ({
-            count: rows.length,
-            text: render(p, rows as typeof d.rows, d.c, d.t),
-          })),
-        })),
+        d.platforms.map((p: "Splunk" | "Elastic") => {
+          try {
+            const queries = batches.map((rows) => ({
+              count: rows.length,
+              text: render(p, rows as typeof d.rows, d.c, d.t),
+            }));
+            return { p, queries };
+          } catch (error) {
+            // Never return a partial set of batches for a platform.
+            return { p, queries: [], error: (error as Error).message };
+          }
+        }),
       );
     } else
       self.postMessage(

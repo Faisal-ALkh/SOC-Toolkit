@@ -7,7 +7,11 @@ import { Input, Toggle, Select, Clip, useJob } from "./ui";
 import "./sweep.css";
 
 type Props = { c: Config; patch: (changes: Partial<Config>) => void };
-type Group = { p: string; queries: { count: number; text: string }[] };
+type Group = {
+  p: string;
+  queries: { count: number; text: string }[];
+  error?: string;
+};
 const presets = [
   ["15m", "15 minutes"],
   ["1h", "1 hour"],
@@ -241,11 +245,14 @@ export function Sweep({
       counts.set(x.type, (counts.get(x.type) ?? 0) + 1);
       if (x.issue && x.type !== "Invalid") ambiguous++;
       if (x.scope === "Private") privateIps++;
-      if (x.host && !seen.has(x.host))
-        hosts.push({ ...classify(x.host), origins: x.origins });
+      if (x.host && !x.off && (filter === "All" || filter === x.type)) {
+        const host = classify(x.host);
+        if (host.type !== "Invalid" && !seen.has(host.value))
+          hosts.push({ ...host, origins: x.origins });
+      }
     }
     return { total, counts, extra: merge(hosts), ambiguous, privateIps };
-  }, [rows]);
+  }, [rows, filter]);
   const filtered =
     filter === "All" ? rows : rows.filter((x) => x.type === filter);
   const chosen = filtered.filter((x) => x.type !== "Invalid" && !x.off);
@@ -557,7 +564,7 @@ export function Sweep({
       {(job.busy || extraction.busy) && <p role="status">Processing…</p>}
       {extraction.error && <p role="alert">{extraction.error}</p>}
       {job.error && <p role="alert">{job.error}</p>}
-      {groups.map(({ p, queries }) => (
+      {groups.map(({ p, queries, error }) => (
         <section key={p + version}>
           <div className="row">
             <h2>{p === "Elastic" ? "Elastic KQL" : "Splunk SPL"}</h2>
@@ -568,13 +575,18 @@ export function Sweep({
               />
             )}
           </div>
-          {p === "Elastic" && hasDomains && (
+          {error && (
+            <p role="alert">
+              {p} query unavailable. {error}
+            </p>
+          )}
+          {!error && p === "Elastic" && hasDomains && (
             <p>
               *domain* requires leading wildcards in Kibana and can also match
               partial names.
             </p>
           )}
-          {p === "Elastic" && timed && (
+          {!error && p === "Elastic" && timed && (
             <p>The Kibana time picker can narrow results further.</p>
           )}
           {queries.map(({ count, text }, i) => (

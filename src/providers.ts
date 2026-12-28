@@ -345,6 +345,12 @@ function liveEvidence(
   const d = result as Record<string, unknown>;
   if (d.status === "limited") throw Error("Quota exceeded");
   if (d.status === "unknown") throw Error("No report");
+  if (provider === "vt" && d.status === "incomplete")
+    return {
+      "Match scope": scope,
+      "Engine results": "No usable engine results",
+      ...metadata(d, type),
+    };
   if (d.status !== "ok") return unavailable();
   const count = (key: string, max = Number.MAX_SAFE_INTEGER) => {
     const x = d[key];
@@ -822,6 +828,7 @@ export function summary(row: Row, cards: Card[]) {
     "Latest source observation",
     "as domain",
     "Malicious engines",
+    "Engine results",
     "Suspicious engines",
     "Abuse confidence",
     "Reports",
@@ -915,7 +922,9 @@ export function summary(row: Row, cards: Card[]) {
   else if (
     !supplied.length &&
     !cards.some(
-      (x) => x.data?.["List check"] || (x.name.endsWith(" · live") && x.data),
+      (x) =>
+        x.data?.["List check"] ||
+        (x.name.endsWith(" · live") && x.data && !x.data["Engine results"]),
     )
   )
     lines.push(
