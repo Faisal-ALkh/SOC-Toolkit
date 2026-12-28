@@ -7,11 +7,16 @@
 }
 .intelEntry textarea.short {
   resize: none;
+  overflow-y: auto;
+  scrollbar-width: none;
   flex: 1;
-  height: 48px;
-  min-height: 44px;
+  height: calc(1lh + 28px);
+  min-height: calc(1lh + 28px);
   padding: 12px 14px;
   font-family: ui-monospace, Consolas, monospace;
+}
+.intelEntry textarea.short::-webkit-scrollbar {
+  display: none;
 }
 .intelEntry textarea.short::placeholder {
   font-family: "Inter Variable", system-ui, sans-serif;
@@ -440,15 +445,15 @@ details.intelSourcePanel {
   }
   .intelEntry textarea.short {
     flex: auto;
-    height: 68px;
+    height: calc(2lh + 28px);
   }
   .intelSummary .intelOverview {
     gap: 8px;
   }
 }
 @media (max-width: 540px) {
-  .intelEntry textarea.short:not(:placeholder-shown) {
-    height: 106px;
+  .intelEntry textarea.short {
+    height: calc(4lh + 28px);
   }
   .intelVerdict {
     padding: 12px;
@@ -465,11 +470,15 @@ details.intelSourcePanel {
   }
 }
 @supports (field-sizing: content) {
-  .intelEntry textarea.short:not(:placeholder-shown) {
+  .intelEntry textarea.short {
     field-sizing: content;
     min-width: 0;
     height: auto;
-    min-height: 50px;
     max-height: 156px;
+  }
+}
+@media (max-width: 375px) {
+  .intelEntry textarea.short:placeholder-shown {
+    height: calc(2lh + 28px);
   }
 }

@@ -950,6 +950,39 @@ test("Full address and domain list results are separate even when one list fails
   await checkStorage(page);
 });
 
+test("Indicator hides scrollbar controls while preserving keyboard scrolling", async ({
+  page,
+}) => {
+  const calls = await intercept(page);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto("./#intelligence");
+  const input = field(page);
+  for (const width of [1366, 375, 320]) {
+    await page.setViewportSize({ width, height: 812 });
+    for (const value of ["", "example.org", ""]) {
+      await input.fill(value);
+      await expect(input).toHaveCSS("scrollbar-width", "none");
+      await expect
+        .poll(() => input.evaluate((el) => el.scrollHeight - el.clientHeight))
+        .toBe(0);
+    }
+  }
+  const lines = "example.org\n".repeat(50) + "example.net";
+  await input.fill(lines);
+  const scrollTop = () => input.evaluate((el) => el.scrollTop);
+  await input.press("Control+Home");
+  await expect(input).toHaveJSProperty("selectionStart", 0);
+  const firstLine = await scrollTop();
+  expect(firstLine).toBeLessThan(
+    await input.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight)),
+  );
+  await input.press("Control+End");
+  await expect(input).toHaveJSProperty("selectionStart", lines.length);
+  await expect.poll(scrollTop).toBeGreaterThan(firstLine);
+  await expect(input).toHaveValue(lines);
+  expect(calls).toEqual([]);
+});
+
 test("File identity and signature are independent of the verdict, with aliases collapsed", async ({
   page,
 }) => {
