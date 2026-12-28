@@ -181,8 +181,27 @@
 }
 .profileGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 218px), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 202px), 1fr));
   gap: 14px 22px;
+}
+@container (min-width: 465px) and (max-width: 909px) {
+  .profileGrid:has(> :nth-child(4)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (min-width: 610px) {
+  .intelSummary .intelOverview:has(+ .intelProfile) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+  }
+  .intelSummary .intelOverview:has(+ .intelProfile) .intelVirus {
+    flex: 1 1 auto;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 16px;
+  }
 }
 .profileGrid > div {
   display: flex;
@@ -428,6 +447,9 @@ details.intelSourcePanel {
   }
 }
 @media (max-width: 540px) {
+  .intelEntry textarea.short:not(:placeholder-shown) {
+    height: 106px;
+  }
   .intelVerdict {
     padding: 12px;
     gap: 8px;
@@ -440,5 +462,14 @@ details.intelSourcePanel {
   }
   .intelSourcePanel .intelSources {
     padding: 0 10px 10px;
+  }
+}
+@supports (field-sizing: content) {
+  .intelEntry textarea.short:not(:placeholder-shown) {
+    field-sizing: content;
+    min-width: 0;
+    height: auto;
+    min-height: 50px;
+    max-height: 156px;
   }
 }

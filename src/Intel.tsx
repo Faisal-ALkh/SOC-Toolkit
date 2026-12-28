@@ -140,7 +140,9 @@ function AddressList({
       </strong>
       {addresses.length > 3 && (
         <details>
-          <summary>{addresses.length - 3} more IPs</summary>
+          <summary>
+            {addresses.length - 3} more {addresses.length === 4 ? "IP" : "IPs"}
+          </summary>
           <span className="profileAddresses">
             {addresses.slice(3).join("\n")}
           </span>

@@ -995,6 +995,19 @@ test("File identity and signature are independent of the verdict, with aliases c
   await expect(profile.getByText("Signed", { exact: true })).toBeVisible();
   await expect(page.locator(".intelVerdict h3")).toHaveText("Suspicious");
   const aliases = profile.locator("details").filter({ hasText: "Other names" });
+  for (const width of [320, 375, 1280]) {
+    await page.setViewportSize({ width, height: 840 });
+    await expect
+      .poll(() =>
+        field(page).evaluate((el) => el.scrollHeight - el.clientHeight),
+      )
+      .toBeLessThanOrEqual(1);
+    expect(
+      await page.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth,
+      ),
+    ).toBe(true);
+  }
   await expect(aliases.locator("summary")).toHaveText("Other names (53)");
   await expect(aliases.locator("li").first()).toBeHidden();
   await aliases.locator("summary").click();
