@@ -341,7 +341,7 @@ export function plan(row: Row, c: Config, full = false) {
     return plans.concat(liveChecks(host, c, false));
   }
   if (!eligible(row)) {
-    report("External reports", undefined, "Ineligible address or name");
+    report("Local inspection", undefined, "Ineligible address or name");
     return plans;
   }
   if (row.type === "URL" && full) {
@@ -661,19 +661,4 @@ export function summary(row: Row, cards: Card[]) {
   if (results.some((x) => x.name === "DB-IP Lite"))
     lines.push("IP Geolocation by DB-IP · https://db-ip.com/");
   return lines.join("\n");
-}
-export function csv(rows: string[][]) {
-  return rows
-    .map((row) =>
-      row
-        .map(
-          (x) =>
-            '"' +
-            (/^[\s\p{Cf}]*[=+\-@＝＋－＠]|^[\t\r\n]/u.test(x) ? "'" : "") +
-            x.replaceAll('"', '""') +
-            '"',
-        )
-        .join(","),
-    )
-    .join("\r\n");
 }

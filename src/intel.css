@@ -46,7 +46,31 @@
 .intelOverview > div {
   overflow-wrap: anywhere;
 }
-.intelInput > details,
+.providerLink {
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  vertical-align: middle;
+  width: fit-content;
+}
+.providerLink svg {
+  margin: 0;
+  width: 14px;
+  height: 14px;
+  color: currentColor;
+}
+.providerLink:hover,
+.providerLink:focus-visible {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.intelOverview .manualReports {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  margin: 0;
+}
 .intelSummary > details,
 .intelSources details {
   margin: 10px 0 0;
@@ -54,7 +78,6 @@
   border: none;
   color: var(--muted);
 }
-.intelInput > details > summary,
 .intelSummary > details > summary,
 .intelSources summary {
   padding-block: 3px;
@@ -129,10 +152,6 @@
 .intelSummary .intelOverview > div {
   gap: 3px;
   padding: 10px 14px;
-}
-.intelSummary > .row {
-  gap: 8px;
-  margin-bottom: 0;
 }
 .intelSources .source {
   padding: 12px 16px;

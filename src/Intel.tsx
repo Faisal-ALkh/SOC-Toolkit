@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import { ReportFiles } from "./ReportFiles";
 import { parseReport, ReportDetails } from "./Reports";
 import {
   Search,
@@ -22,12 +21,11 @@ import {
   lookup,
   defang,
   summary,
-  csv,
   inspect,
   type Evidence,
   type Card,
 } from "./providers";
-import { Code, Clip, Save, Select } from "./ui";
+import { Code, Select } from "./ui";
 import type { Config } from "./config";
 import { verdict, listed, reputationFeeds } from "./verdict";
 import "./intel.css";
@@ -44,7 +42,38 @@ function Facts({ data }: { data: Evidence }) {
   );
 }
 
-function Overview({ cards }: { cards: Card[] }) {
+const reportLabels: Record<string, string> = {
+  VirusTotal: "VirusTotal",
+  "VirusTotal · file": "VirusTotal",
+  "VirusTotal · domain": "VirusTotal",
+  "VirusTotal · URL": "VirusTotal search",
+  AbuseIPDB: "AbuseIPDB",
+  IPinfo: "IPinfo",
+  "CIRCL hashlookup": "CIRCL hashlookup",
+};
+
+function ProviderLink({ label, href }: { label: string; href?: string }) {
+  if (!href) return <>{label}</>;
+  return (
+    <a
+      className="providerLink"
+      href={href}
+      target="_blank"
+      rel="noreferrer noopener"
+    >
+      {label}
+      <ExternalLink aria-hidden="true" />
+    </a>
+  );
+}
+
+function Overview({
+  cards,
+  reports,
+}: {
+  cards: Card[];
+  reports: Map<string, string>;
+}) {
   const get = (name: string) => cards.find((x) => x.name === name);
   const location = [get("GeoJS"), get("IPinfo Lite"), get("DB-IP Lite")].find(
     (x) => x?.data?.country,
@@ -54,13 +83,28 @@ function Overview({ cards }: { cards: Card[] }) {
   );
   const geo = location?.data;
 
-  const live = cards.filter((x) => x.name.endsWith(" · live"));
-  if (!owner && !geo && !live.length) return null;
+  const ipNetwork = owner?.name === "IPinfo Lite";
+  const ipLocation = !ipNetwork && location?.name === "IPinfo Lite";
+  const live = cards
+    .filter((x) => x.name.endsWith(" · live"))
+    .map((card) => ({
+      ...card,
+      name: card.name.split(" · ")[0],
+    }));
+  const standalone = [...reports].filter(([name]) => {
+    if (name === "IPinfo") return !ipNetwork && !ipLocation;
+    if (name === "VirusTotal search")
+      return !live.some((x) => x.name === "VirusTotal");
+    return !live.some((x) => x.name === name);
+  });
+  if (!owner && !geo && !live.length && !standalone.length) return null;
   return (
     <div className="intelOverview" aria-live="polite">
       {live.map(({ name, data, status }) => (
         <div key={name}>
-          <h3>{name.split(" · ")[0]}</h3>
+          <h3>
+            <ProviderLink label={name} href={reports.get(name)} />
+          </h3>
           {data?.["Match scope"] === "URL host only" && (
             <small>URL host only</small>
           )}
@@ -84,12 +128,22 @@ function Overview({ cards }: { cards: Card[] }) {
               </span>
             </>
           )}
+          {name === "VirusTotal" && reports.has("VirusTotal search") && (
+            <ProviderLink
+              label="VirusTotal search"
+              href={reports.get("VirusTotal search")}
+            />
+          )}
         </div>
       ))}
       {owner && (
         <div>
           <small>
-            <Network /> Network · {owner.name}
+            <Network /> Network ·{" "}
+            <ProviderLink
+              label={owner.name}
+              href={ipNetwork ? reports.get("IPinfo") : undefined}
+            />
           </small>
           <strong>
             {owner.data?.asn} {owner.data?.["as name"]}
@@ -100,7 +154,12 @@ function Overview({ cards }: { cards: Card[] }) {
       {geo && (
         <div>
           <small>
-            <MapPin /> Estimated location · {location?.name}
+            <MapPin /> Estimated location ·{" "}
+            {ipLocation ? (
+              <ProviderLink label="IPinfo Lite" href={reports.get("IPinfo")} />
+            ) : (
+              location?.name
+            )}
           </small>
           <strong>
             {geo.Flag}{" "}
@@ -117,6 +176,13 @@ function Overview({ cards }: { cards: Card[] }) {
               .join(" · ")}
           </span>
         </div>
+      )}
+      {standalone.length > 0 && (
+        <p className="manualReports">
+          {standalone.map(([label, href]) => (
+            <ProviderLink key={label} label={label} href={href} />
+          ))}
+        </p>
       )}
     </div>
   );
@@ -146,7 +212,7 @@ function Assessment({ result }: { result: ReturnType<typeof verdict> }) {
   );
 }
 
-function Source({ card: x }: { card: Card }) {
+function Source({ card: x, report }: { card: Card; report?: string }) {
   const credit = x.name === "IPinfo Lite" && x.data?.dataset;
   const manual =
     !x.name.includes("supplied report") &&
@@ -166,7 +232,9 @@ function Source({ card: x }: { card: Card }) {
   return (
     <section className={listed(x) ? "source listed" : "source"}>
       <div className={"finding" + (listed(x) ? " listed" : "")}>
-        <h3>{x.name}</h3>
+        <h3>
+          <ProviderLink label={x.name} href={report} />
+        </h3>
         <p className="accent">
           <Icon /> {x.status}
           {x.data?.Freshness ? " · Historical" : ""}
@@ -208,7 +276,7 @@ function Source({ card: x }: { card: Card }) {
             <p>No PTR record returned.</p>
           )}
           {x.data && <Facts data={x.data} />}
-          {x.link && !credit && (
+          {x.link && !credit && !report && (
             <a href={x.link} rel="noreferrer noopener" target="_blank">
               {x.name === "DB-IP Lite"
                 ? "IP Geolocation by DB-IP"
@@ -227,38 +295,23 @@ function Source({ card: x }: { card: Card }) {
     </section>
   );
 }
-export function Intel({
-  c,
-  send,
-  reset,
-}: {
-  c: Config;
-  send: (x: string) => void;
-  reset: () => void;
-}) {
+export function Intel({ c, reset }: { c: Config; reset: () => void }) {
   const [value, setValue] = useState(""),
     [scope, setScope] = useState("Domain only"),
     [row, setRow] = useState<Row>(),
     [cards, setCards] = useState<Card[]>([]),
     [choices, setChoices] = useState<Row[]>([]),
     [error, setError] = useState("");
-  const [attached, setAttached] = useState<ReturnType<typeof parseReport>[]>();
-  const [resetKey, invalidate] = useState(0);
+  const [attached, setAttached] = useState<ReturnType<typeof parseReport>>();
   const ref = useRef<AbortController | null>(null);
   useEffect(() => () => ref.current?.abort(), []);
-  function clear(importing = false) {
+  function clear() {
     ref.current?.abort();
-    if (!importing) invalidate((n) => n + 1);
     setAttached(undefined);
     setCards([]);
     setRow(undefined);
     setError("");
     setChoices([]);
-  }
-  function showReports(reports: ReturnType<typeof parseReport>[]) {
-    setAttached(reports);
-    setRow(reports[0].row);
-    setCards(reports.map((x) => x.card));
   }
   function analyze(x?: Row) {
     clear();
@@ -293,7 +346,9 @@ export function Intel({
         ) {
           try {
             const local = parseReport(raw);
-            showReports([local]);
+            setAttached(local);
+            setRow(local.row);
+            setCards([local.card]);
             return;
           } catch {
             return setError(
@@ -343,8 +398,7 @@ export function Intel({
   }
   const info = row ? inspect(row) : {},
     report = row ? summary(row, cards) : "";
-  const signature = attached?.find((x) => x.card.data?.["Digital signature"])
-    ?.card.data?.["Digital signature"];
+  const signature = attached?.card.data?.["Digital signature"];
   if (signature) info["Digital signature"] = signature;
   const restricted =
     row &&
@@ -355,36 +409,26 @@ export function Intel({
       ? row.host
       : "[redacted]"
     : row?.value;
-  const exportInfo = restricted
-    ? { Type: row!.type, Hostname: indicator!, Scope: row!.scope }
-    : info;
   const result = row && verdict(row, cards);
-  const decision = result
-    ? [result.label, result.reason, result.note].filter(Boolean).join(" · ")
-    : "";
   const safeReport = restricted
     ? defang(indicator!) +
       " · Sensitive details omitted" +
       report.slice(report.indexOf("\n"))
     : report;
-  const exportSummary = decision + "\n" + safeReport;
-  const links = attached
-    ? cards.filter((x) => x.link)
-    : cards.filter(
-        (x) =>
-          [
-            "VirusTotal",
-            "IPinfo",
-            "AbuseIPDB",
-            "VirusTotal · file",
-            "VirusTotal · domain",
-            "VirusTotal · URL",
-            "CIRCL hashlookup",
-          ].includes(x.name) && x.link,
-      );
-  const checks = attached
-    ? []
-    : cards.filter((x) => !links.includes(x) && !x.name.endsWith(" · live"));
+  const reports = new Map<string, string>();
+  const checks: Card[] = [];
+  for (const card of cards) {
+    const label = attached
+      ? card.name.split(" · ")[0]
+      : reportLabels[card.name];
+    if (label && card.link) reports.set(label, card.link);
+    else if (
+      !attached &&
+      !card.name.endsWith(" · live") &&
+      card.status !== "Ineligible address or name"
+    )
+      checks.push(card);
+  }
   const ipServices = [
     c.abuseLive && "AbuseIPDB",
     c.ipinfoLive && "IPinfo",
@@ -488,28 +532,6 @@ export function Intel({
               : "Full URL matching runs in your browser. Sensitive URLs use hostname checks only."}
           </p>
         )}
-        <details key={resetKey}>
-          <summary>View existing reports</summary>
-          <p>
-            Open VirusTotal, AbuseIPDB and IPinfo JSON files for the same IP
-            together, or paste a single report above. Files stay in this
-            browser.
-          </p>
-          <ReportFiles
-            resetKey={resetKey}
-            onStart={() => {
-              clear(true);
-              setValue("");
-              setScope("Domain only");
-            }}
-            onLoad={(reports) => {
-              clear();
-              setValue("");
-              setScope("Domain only");
-              showReports(reports);
-            }}
-          />
-        </details>
         {error && <p role="alert">{error}</p>}
         {!!choices.length && (
           <>
@@ -539,7 +561,7 @@ export function Intel({
               </span>
             </div>
             <Assessment result={result} />
-            {!attached && <Overview cards={cards} />}
+            <Overview cards={cards} reports={reports} />
             {report
               .split("\n")
               .filter((x) => x.startsWith("Sources disagree"))
@@ -565,61 +587,10 @@ export function Intel({
                 <Code text={row.origins[0].original} />
               </details>
             )}
-            <div className="row">
-              <Clip label="Copy IOC" data={row.value} />
-              <Clip
-                label="Copy Provider Links"
-                data={cards
-                  .map((x) => x.link)
-                  .filter(Boolean)
-                  .join("\n")}
-              />
-              <Clip label="Copy Summary" data={exportSummary} />
-              {restricted && <small>Exports omit sensitive details.</small>}
-              <Save
-                label="JSON"
-                file="investigation.json"
-                data={JSON.stringify(
-                  {
-                    indicator,
-                    info: exportInfo,
-                    report: exportSummary,
-                    cards,
-                  },
-                  null,
-                  2,
-                )}
-              />
-              <Save
-                label="CSV"
-                file="investigation.csv"
-                data={csv([
-                  ["Source", "Field", "Value"],
-                  ["Local", "Indicator", indicator || ""],
-                  ["Local", "Verdict", decision],
-                  ...Object.entries(exportInfo).map(([k, v]) => [
-                    "Local",
-                    k,
-                    v,
-                  ]),
-                  ...cards.flatMap((x) =>
-                    Object.entries({
-                      status: x.status,
-                      time: x.time || "",
-                      link: x.link || "",
-                      ...x.data,
-                    }).map(([k, v]) => [x.name, k, v]),
-                  ),
-                ])}
-              />
-              <button onClick={() => send(row.value)}>Send to IOC Sweep</button>
-            </div>
           </section>
           {attached && (
             <div className="suppliedGrid">
-              {attached.map((x) => (
-                <ReportDetails key={x.card.name} details={x.details} />
-              ))}
+              <ReportDetails details={attached.details} />
             </div>
           )}
           {checks.length > 0 && (
@@ -629,32 +600,18 @@ export function Intel({
               </h2>
               <div className="sources intelSources">
                 {checks.map((x) => (
-                  <Source key={x.name} card={x} />
+                  <Source
+                    key={x.name}
+                    card={x}
+                    report={
+                      x.name === "IPinfo Lite"
+                        ? reports.get("IPinfo")
+                        : undefined
+                    }
+                  />
                 ))}
               </div>
             </>
-          )}
-          {links.length > 0 && (
-            <section className="reportLinks">
-              <h3>External reports</h3>
-              <div className="row">
-                {links.map((x) => (
-                  <a
-                    key={x.name}
-                    href={x.link}
-                    rel="noreferrer noopener"
-                    target="_blank"
-                  >
-                    {x.name === "VirusTotal · URL"
-                      ? "VirusTotal search"
-                      : x.name === "VirusTotal · domain"
-                        ? "VirusTotal domain"
-                        : x.name.split(" · ")[0]}{" "}
-                    <ExternalLink />
-                  </a>
-                ))}
-              </div>
-            </section>
           )}
         </>
       )}

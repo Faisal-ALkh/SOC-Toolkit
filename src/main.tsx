@@ -362,7 +362,7 @@ function App() {
             />
           </div>
           <div hidden={page !== 2}>
-            <Intel key={keys[2]} c={c} send={send} reset={() => reset(2)} />
+            <Intel key={keys[2]} c={c} reset={() => reset(2)} />
           </div>
           <div hidden={page !== 3}>
             <Decoder key={keys[3]} send={send} reset={() => reset(3)} />
@@ -374,8 +374,8 @@ function App() {
                 <Command /> Investigation workflow
               </h2>
               <p>
-                Paste indicators into Sweep or send them from Intelligence or
-                CyberChef. Sending indicators replaces the current Sweep input.
+                Paste indicators into IOC Sweep or send them from CyberChef.
+                Sending indicators replaces the current Sweep input.
               </p>
               <h3>Search scope</h3>
               <p>

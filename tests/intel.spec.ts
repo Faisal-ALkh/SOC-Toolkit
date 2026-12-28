@@ -1,5 +1,11 @@
 import { baseURL } from "./target";
-import { test, expect, type Page, type Route } from "@playwright/test";
+import {
+  test,
+  expect,
+  type Locator,
+  type Page,
+  type Route,
+} from "@playwright/test";
 
 const field = (page: Page) =>
   page.getByRole("textbox", { name: "Indicator", exact: true });
@@ -13,6 +19,40 @@ const ipinfoURL = new URL(
   "https://soc-toolkit-backend.faisal-alkherayef.workers.dev/v1/ipinfo",
 );
 const reputationURL = new URL("/v1/reputation", ipinfoURL);
+async function inlineLink(area: Locator, href: string) {
+  const link = area.locator('a.providerLink[href="' + href + '"]');
+  await expect(link).toBeVisible();
+  await expect(link).toHaveAttribute("target", "_blank");
+  await expect(link).toHaveAttribute("rel", /noopener/);
+  await expect(link).toHaveAttribute("rel", /noreferrer/);
+}
+async function ipLinks(page: Page, ip: string) {
+  const summary = page.locator(".intelSummary");
+  for (const prefix of [
+    "https://www.virustotal.com/gui/ip-address/",
+    "https://www.abuseipdb.com/check/",
+    "https://ipinfo.io/",
+  ])
+    await inlineLink(summary, prefix + ip);
+}
+async function checkCompactResults(page: Page) {
+  await expect(page.locator(".intelSummary")).toBeVisible();
+  await expect(
+    page.getByText("Investigation notes", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    page.getByText("View existing reports", { exact: true }),
+  ).toHaveCount(0);
+  await expect(page.locator('input[type="file"]')).toHaveCount(0);
+  await expect(
+    page.getByRole("heading", { name: "External reports", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("button", {
+      name: /^(Copy IOC|Copy Provider Links|Copy Summary|JSON|CSV|Send to IOC Sweep)$/,
+    }),
+  ).toHaveCount(0);
+}
 const headers = {
   "access-control-allow-origin": "*",
   "access-control-allow-headers": "authorization",
@@ -58,7 +98,7 @@ async function checkStorage(page: Page) {
     /fixture|token=|example\.org|8\.8\.8\.8|192\.0\.2|10\.10\.0/i,
   );
 }
-test("Typing, private IPs, hashes with VirusTotal off and transfer to Sweep do not call providers", async ({
+test("Private and unsupported indicators omit report links and disabled hash checks stay local", async ({
   page,
 }) => {
   const calls = await intercept(page);
@@ -72,6 +112,7 @@ test("Typing, private IPs, hashes with VirusTotal off and transfer to Sweep do n
   await button(page, "10[.]10[.]0[.]5").click();
   await expect(page.getByText("Private", { exact: true })).toBeVisible();
   await expect(page.locator(".intelVerdict h3")).toHaveText("Unknown");
+  await expect(page.locator('a[target="_blank"]')).toHaveCount(0);
   await analyze(page, "192.0.2.10");
   await expect(page.getByText("Special", { exact: true })).toBeVisible();
   await analyze(page, "fd01::abcd");
@@ -80,22 +121,23 @@ test("Typing, private IPs, hashes with VirusTotal off and transfer to Sweep do n
   await expect(
     page.locator("dl div").filter({ hasText: "Digital signature" }),
   ).toHaveText(/Unknown/);
-  await expect(
-    page.locator('a[href*="virustotal.com/gui/file/"]'),
-  ).toHaveAttribute("rel", /noreferrer/);
+  await inlineLink(
+    page.locator(".intelSummary"),
+    "https://www.virustotal.com/gui/file/" + "abc1".repeat(16),
+  );
+  await inlineLink(
+    page.locator(".intelSummary"),
+    "https://hashlookup.circl.lu/lookup/sha256/" + "abc1".repeat(16),
+  );
   await analyze(page, "ef01".repeat(32));
   await expect(card(page, "VirusTotal")).toContainText(/Unsupported/);
-  await button(page, "Send to IOC Sweep").click();
-  await expect(
-    page.getByRole("textbox", { name: "Indicators", exact: true }),
-  ).toHaveValue("ef01".repeat(32));
+  await expect(page.locator('a[target="_blank"]')).toHaveCount(0);
+  await checkCompactResults(page);
   await page
     .locator("header")
     .getByRole("button", { name: "Clear All" })
     .click();
-  await expect(
-    page.getByRole("textbox", { name: "Indicators", exact: true }),
-  ).toHaveValue("");
+  await expect(field(page)).toHaveValue("");
   await checkStorage(page);
   expect(calls).toEqual([]);
 });
@@ -122,6 +164,7 @@ test("Default live checks wait for a log selection and send only its public host
   ]) {
     await analyze(page, input);
     await expect(page.locator(".intelVerdict h3")).toHaveText("Unknown");
+    await expect(page.locator('a[target="_blank"]')).toHaveCount(0);
   }
   await analyze(
     page,
@@ -303,7 +346,8 @@ test("No API key fields or prompts, even with old preferences or disabled source
   await checkStorage(page);
   await page.goto("./#intelligence");
   await analyze(page, "8.8.8.8");
-  await expect(page.locator(".reportLinks a")).toHaveCount(3);
+  await ipLinks(page, "8.8.8.8");
+  await checkCompactResults(page);
   await expect(page.locator("body")).not.toContainText(
     /API key|IPinfo Lite token|token required/i,
   );
@@ -364,12 +408,17 @@ test("IPinfo live uses the Worker only after Analyze and avoids a range download
   await button(page, "Analyze").click();
   const info = card(page, "IPinfo Lite");
   await expect(info).toHaveCount(1);
+  await inlineLink(info.locator("h3"), "https://ipinfo.io/8.8.8.8");
   await expect(info.locator(".accent")).toContainText("Live");
   await expect(
     info.getByRole("link", { name: "IP data by IPinfo" }),
   ).toHaveAttribute("href", "https://ipinfo.io/");
   await expect(info).toContainText("Live fixture network");
   await expect(page.locator(".intelSummary")).toContainText("AS15169");
+  await inlineLink(
+    page.locator(".intelOverview > div").filter({ hasText: "AS15169" }),
+    "https://ipinfo.io/8.8.8.8",
+  );
   await expect(page.locator(".intelVerdict h3")).toHaveText("Unknown");
   await expect(page.locator("body")).not.toContainText("ignore-this-value");
   expect(calls.map((url) => url.href)).toEqual([ipinfoURL.href]);
@@ -459,12 +508,23 @@ test("Reputation checks disclose public sharing, wait for Analyze or Enter and s
   await expect(summary).toContainText("50/100");
   await expect(summary).toContainText("23 reports");
   await expect(verdict).toHaveText("Suspicious");
+  await inlineLink(
+    page.locator(".intelOverview > div").filter({ hasText: "1 / 90 malicious" }),
+    "https://www.virustotal.com/gui/ip-address/1.1.1.1",
+  );
+  await inlineLink(
+    page.locator(".intelOverview > div").filter({ hasText: "50/100" }),
+    "https://www.abuseipdb.com/check/1.1.1.1",
+  );
+  await expect(summary.locator('a[href*="8.8.8.8"]')).toHaveCount(0);
+  await checkCompactResults(page);
   await expect(page.locator("body")).not.toContainText("never-display-this");
   const hash = "abc1".repeat(16);
   await field(page).fill(hash);
   expect(calls).toHaveLength(2);
   await button(page, "Analyze").click();
   await expect(summary).toContainText("Quota exceeded");
+  await inlineLink(summary, "https://www.virustotal.com/gui/file/" + hash);
   await expect(verdict).toHaveText("Unknown");
   await field(page).fill(
     "https://fixture:pass@www.example.org/hidden?token=fixture#fragment",
@@ -472,6 +532,11 @@ test("Reputation checks disclose public sharing, wait for Analyze or Enter and s
   expect(calls).toHaveLength(3);
   await button(page, "Analyze").click();
   await expect(summary).toContainText("No report");
+  await inlineLink(
+    summary,
+    "https://www.virustotal.com/gui/domain/www.example.org",
+  );
+  await expect(summary.locator('a[href*="abuseipdb.com"]')).toHaveCount(0);
   await expect(verdict).toHaveText("Unknown");
   expect(calls.map((url) => url.href)).toEqual(
     Array(4).fill(reputationURL.href),
@@ -579,11 +644,7 @@ test("IPinfo falls back to local ranges while blocklist and PTR evidence stay in
   await expect(card(page, "IPinfo Lite")).toContainText(
     "Local ranges · live unavailable",
   );
-  await expect(page.locator(".reportLinks a")).toHaveText([
-    "VirusTotal",
-    "IPinfo",
-    "AbuseIPDB",
-  ]);
+  await ipLinks(page, "8.8.8.8");
   await expect(page.locator("body")).not.toContainText(
     /API key|IPinfo Lite token|token required/i,
   );
@@ -628,99 +689,60 @@ test("Existing provider reports render locally with no lookups and no active con
   await expect(page.locator("progress")).toHaveAttribute("value", "23");
   await button(page, "Analyze").click();
   await expect(page.locator("progress")).toHaveAttribute("value", "23");
-  await expect(button(page, "Copy Summary")).toBeVisible();
+  await checkCompactResults(page);
   await expect(page.locator("img")).toHaveCount(0);
   expect(calls).toEqual([]);
 });
 
-test("Three local reports match one IP, reject mixed identities and export only the result", async ({
+test("Mobile results keep provider links inline and omit uploads, exports and transfer controls", async ({
   page,
 }) => {
-  const calls = await intercept(page);
-  const network: string[] = [];
-  page.on("request", (r) => {
-    if (r.url().includes("/network/")) network.push(r.url());
-  });
-  await page.goto("./#intelligence");
-  await page.getByText("View existing reports", { exact: true }).click();
-  const input = page.locator('input[type="file"][multiple]');
-  const file = (name: string, value: unknown) => ({
-    name: name + ".json",
-    mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(value)),
-  });
-  const ip = "8.8.8.8";
-  const vt = file("vt", {
-    data: {
-      id: ip,
-      type: "ip_address",
-      attributes: { last_analysis_stats: { malicious: 2, harmless: 3 } },
-    },
-  });
-  const abuse = file("abuse", {
-    data: { ipAddress: ip, abuseConfidenceScore: 17 },
-  });
-  const info = file("info", {
-    ip,
-    asn: "AS15169",
-    as_name: "Fixture ASN",
-    country_code: "US",
-    country: "United States",
-    token: "ignore-this-value",
-  });
-  await input.setInputFiles([
-    vt,
-    abuse,
-    file("other", { ip: "1.1.1.1", asn: "AS13335" }),
-  ]);
-  await expect(page.getByRole("alert")).toContainText("same IP");
-  await expect(page.locator(".suppliedGrid")).toHaveCount(0);
-  await input.setInputFiles([vt, abuse, info]);
-  const grid = page.locator(".suppliedGrid");
-  await expect(grid.locator("section")).toHaveCount(3);
-  await expect(grid).toContainText("2 malicious / 5 total engine results");
-  await expect(grid).toContainText("Fixture ASN");
-  await expect(grid.locator("progress")).toHaveAttribute("value", "17");
-  await expect(button(page, "Analyze")).toBeDisabled();
-  await expect(page.locator("body")).not.toContainText("ignore-this-value");
-  const wait = page.waitForEvent("download");
-  await button(page, "JSON").click();
-  const download = await wait;
-  const text = (await import("node:fs")).readFileSync(
-    await download.path(),
-    "utf8",
-  );
-  expect(text).not.toContain("ignore-this-value");
-  const exported = JSON.parse(text);
-  expect(exported.cards).toHaveLength(3);
-  for (const value of ["2 / 5", "17/100", "AS15169"])
-    expect(exported.report).toContain(value);
   await page.setViewportSize({ width: 375, height: 800 });
+  const calls = await intercept(page);
+  await page.goto("./#settings");
+  for (const label of [
+    "Google Public DNS",
+    "GeoJS location & ASN",
+    "IPinfo Lite live",
+    "VirusTotal live",
+    "AbuseIPDB live",
+  ])
+    await page.getByLabel(label, { exact: true }).uncheck();
+  await page.goto("./#intelligence");
+  await expect(
+    page.getByText("View existing reports", { exact: true }),
+  ).toHaveCount(0);
+  await expect(page.locator('input[type="file"]')).toHaveCount(0);
+  await analyze(page, "2001:4860:4860::8888");
+  await checkCompactResults(page);
+  await ipLinks(page, "2001:4860:4860::8888");
+  await page.getByText("Investigation notes", { exact: true }).click();
+  await expect(page.locator(".intelSummary pre")).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(
     375,
   );
   await button(page, "Clear All").click();
-  await expect(grid).toHaveCount(0);
+  await expect(page.locator(".intelSummary")).toHaveCount(0);
+  await expect(page.locator("a.providerLink")).toHaveCount(0);
   await analyze(
     page,
     JSON.stringify({
-      ip,
+      ip: "8.8.8.8",
       asn: "AS15169",
+      as_name: "Fixture ASN",
       country_code: "US",
       country: "United States",
+      token: "ignore-this-value",
     }),
   );
-  await expect(grid).toContainText("AS15169");
-  await page.getByText("View existing reports", { exact: true }).click();
-  await input.setInputFiles([vt, vt]);
-  await expect(page.getByRole("alert")).toContainText(
-    "one report per provider",
+  await expect(page.locator(".suppliedGrid")).toContainText("Fixture ASN");
+  await expect(page.locator(".suppliedGrid")).not.toContainText(
+    "ignore-this-value",
   );
-  await expect(grid).toHaveCount(0);
-  await expect(button(page, "JSON")).toHaveCount(0);
+  await checkCompactResults(page);
   await button(page, "Clear All").click();
+  await expect(field(page)).toHaveValue("");
   expect(calls).toEqual([]);
-  expect(network).toEqual([]);
   await checkStorage(page);
 });
 
@@ -770,6 +792,8 @@ test("Full address and domain list results are separate even when one list fails
   await expect(card(page, "Phishing.Database")).toContainText(
     "Exact URL listed for phishing",
   );
+  await inlineLink(page.locator(".intelSummary"), "https://www.virustotal.com/gui/domain/example.org");
+  await inlineLink(page.locator(".intelSummary"), "https://www.virustotal.com/gui/home/search");
   await expect(card(page, "TweetFeed · URL")).toContainText("Unavailable");
   await expect(page.locator(".finding.listed")).toHaveCount(1);
   await expect(page.locator(".intelVerdict h3")).toHaveText("Malicious");

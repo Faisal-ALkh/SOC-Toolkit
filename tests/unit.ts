@@ -6,7 +6,6 @@ import { initial, bounds, local } from "../src/time.ts";
 import { defaults, sessionDefaults } from "../src/config.ts";
 import { clean, decode, hex } from "../src/codec.ts";
 import {
-  csv,
   defang,
   inspect,
   lookup,
@@ -349,7 +348,14 @@ test("IPv6 report links and source data keep provider attribution and uncertaint
   );
   assert.deepEqual(
     p.filter((x) => x.get).map((x) => x.name),
-    ["GeoJS", "DB-IP Lite", "IPinfo Lite", "Reverse DNS", "VirusTotal · live", "AbuseIPDB · live"],
+    [
+      "GeoJS",
+      "DB-IP Lite",
+      "IPinfo Lite",
+      "Reverse DNS",
+      "VirusTotal · live",
+      "AbuseIPDB · live",
+    ],
   );
   const data = { country: "United States" };
   const result = summary(ip, [
@@ -470,12 +476,6 @@ test("Only legacy provider opt-outs survive a reload", () => {
   assert.equal(sessionDefaults('{"dns":false}').vtLive, false);
   assert.equal(sessionDefaults('{"hashLists":false}').vtLive, false);
   assert.equal(sessionDefaults('{"ipsum":false}').abuseLive, false);
-});
-test("CSV protects formula-like cells and quotes data", () => {
-  assert.equal(
-    csv([["=1+2", "  -9", '"quoted"', "a,b"]]),
-    '"\'=1+2","\'  -9","""quoted""","a,b"',
-  );
 });
 test("Malformed settings cannot override controls", () => {
   for (const value of [
