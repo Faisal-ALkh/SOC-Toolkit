@@ -740,7 +740,7 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
               <strong>
                 Analyze sends public IPs, hostnames and file hashes to
                 VirusTotal. Queries can trigger scanning and appear in its
-                public dataset. Keep confidential data out.{" "}
+                public dataset. Do not enter confidential indicators.{" "}
               </strong>
             )}
             {(ipServices.length > 0 || domainServices.length > 0) && (
