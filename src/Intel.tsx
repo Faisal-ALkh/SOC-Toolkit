@@ -54,9 +54,38 @@ function Overview({ cards }: { cards: Card[] }) {
   );
   const geo = location?.data;
 
-  if (!owner && !geo) return null;
+  const live = cards.filter((x) => x.name.endsWith(" · live"));
+  if (!owner && !geo && !live.length) return null;
   return (
     <div className="intelOverview" aria-live="polite">
+      {live.map(({ name, data, status }) => (
+        <div key={name}>
+          <h3>{name.split(" · ")[0]}</h3>
+          {data?.["Match scope"] === "URL host only" && (
+            <small>URL host only</small>
+          )}
+          {!data ? (
+            <strong>{status === "Loading" ? "Checking…" : status}</strong>
+          ) : data["Abuse confidence"] ? (
+            <>
+              <strong>{data["Abuse confidence"]} abuse confidence</strong>
+              <span>
+                {data.Reports} {data.Reports === "1" ? "report" : "reports"} ·{" "}
+                {data["Report window"]}
+              </span>
+            </>
+          ) : (
+            <>
+              <strong>{data["Malicious engines"]} malicious</strong>
+              <span>
+                {data["Suspicious engines"]} suspicious
+                {data["Last analysis"] &&
+                  " · " + data["Last analysis"].slice(0, 10)}
+              </span>
+            </>
+          )}
+        </div>
+      ))}
       {owner && (
         <div>
           <small>
@@ -353,12 +382,22 @@ export function Intel({
             "CIRCL hashlookup",
           ].includes(x.name) && x.link,
       );
-  const checks = attached ? [] : cards.filter((x) => !links.includes(x));
+  const checks = attached
+    ? []
+    : cards.filter((x) => !links.includes(x) && !x.name.endsWith(" · live"));
   const ipServices = [
-    c.ipinfoLive && "IPinfo via Cloudflare",
+    c.abuseLive && "AbuseIPDB",
+    c.ipinfoLive && "IPinfo",
     c.geo && "GeoJS",
     c.dns && "Google DNS",
   ].filter(Boolean);
+  const domainServices = [c.dns && "Google DNS", c.rdap && "registries"].filter(
+    Boolean,
+  );
+  const disclose =
+    !attached &&
+    (c.vtLive || ipServices.length > 0 || domainServices.length > 0);
+  const notice = disclose ? "intelDisclosure" : undefined;
   return (
     <>
       <section className="intelInput">
@@ -375,6 +414,7 @@ export function Intel({
               }
             }}
             aria-label="Indicator"
+            aria-describedby={notice}
             value={value}
             onChange={(e) => {
               clear();
@@ -398,6 +438,7 @@ export function Intel({
               )}
             <button
               className="primary"
+              aria-describedby={notice}
               disabled={!value.trim()}
               onClick={() => analyze()}
             >
@@ -414,9 +455,29 @@ export function Intel({
             </button>
           </div>
         </div>
-        {!row && ipServices.length > 0 && (
-          <small className="ipDisclosure">
-            Analyze shares eligible public IPs with {ipServices.join(", ")}.{" "}
+        {disclose && (
+          <small className="ipDisclosure" id="intelDisclosure">
+            {c.vtLive && (
+              <strong>
+                Analyze sends eligible IPs, domains, URL hosts and file hashes
+                to VirusTotal. Queries can trigger scanning and appear in its
+                public dataset. Do not enter confidential indicators.{" "}
+              </strong>
+            )}
+            {!row && (ipServices.length > 0 || domainServices.length > 0) && (
+              <>
+                Analyze shares{" "}
+                {[
+                  ipServices.length > 0 &&
+                    "public IPs with " + ipServices.join(", "),
+                  domainServices.length > 0 &&
+                    "domains with " + domainServices.join(" and "),
+                ]
+                  .filter(Boolean)
+                  .join(" and ")}
+                .{" "}
+              </>
+            )}
             <a href="#settings">Manage live lookups</a>
           </small>
         )}
@@ -456,6 +517,7 @@ export function Intel({
             {choices.map((x) => (
               <button
                 key={x.value}
+                aria-describedby={notice}
                 onClick={() => {
                   setValue(x.value);
                   analyze(x);

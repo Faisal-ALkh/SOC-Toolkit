@@ -42,11 +42,13 @@ export function Settings({ c, patch }: Props) {
           Live lookups
         </h2>
         <p>
-          Analyze can share public IPs with IPinfo through Cloudflare and with
-          GeoJS. Google can receive IPs or hostnames, and registries can receive
-          domains. URL paths and hashes stay local.
+          VirusTotal queries for public IPs, hostnames and file hashes can
+          trigger scanning and appear in its public dataset. Cloudflare handles
+          these checks and sends public IPs to AbuseIPDB and IPinfo. GeoJS can
+          receive public IPs, Google can receive IPs or hostnames, and
+          registries can receive domains. URL paths and files stay local.
         </p>
-        {list(["ipinfoLive", "geo", "dns", "rdap"])}
+        {list(["vtLive", "abuseLive", "ipinfoLive", "geo", "dns", "rdap"])}
       </section>
     </>
   );

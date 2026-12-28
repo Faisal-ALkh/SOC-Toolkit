@@ -17,13 +17,15 @@ export default {
     const headers = {"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Vary":"Origin"};
     const fail = status => new Response(null,{status,headers});
     const u = new URL(req.url);
-    if (u.pathname !== "/v1/ipinfo" || u.search) return fail(404);
+    const rep = u.pathname === "/v1/reputation";
+    if ((!rep && u.pathname !== "/v1/ipinfo") || u.search) return fail(404);
     if (req.headers.get("Origin") !== site) return fail(403);
     headers["Access-Control-Allow-Origin"] = site;
     if (req.method !== "POST") return fail(405);
     if (req.headers.get("Content-Type") !== "text/plain") return fail(415);
     const n = Number(req.headers.get("Content-Length"));
-    if (!(n >= 3 && n <= 39) || req.headers.has("Content-Encoding")) return fail(400);
+    if (!(n >= 3 && n <= (rep ? 340 : 39)) || req.headers.has("Content-Encoding")) return fail(400);
+    if (rep) return reputation(req,env,headers,fail,n);
     try {
       const body = await req.text();
       const ip = address(body);
@@ -49,3 +51,86 @@ export default {
     } catch { return fail(502); }
   }
 };
+// The provider enforces its account limits. Reduce bursts independently per isolate.
+const recent = {vt:[], abuse:[]};
+const pause = {vt:0, abuse:0};
+const unavailable = {status:"unavailable"};
+const limited = {status:"limited"};
+const unknown = {status:"unknown"};
+function route(type, v) {
+  if (typeof v !== "string" || !v || v.length > 253) return;
+  if (type === "IPv4" || type === "IPv6")
+    return address(v) && (v.includes(":") === (type === "IPv6")) ? "ip_addresses" : null;
+  if (type === "Domain") {
+    if (!/\.(?:[a-z]{2,31}|xn--[a-z0-9-]{2,27})$/.test(v) || /\.(?:test|invalid|example|arpa|onion|home|alt|local|internal|lan|corp|localhost|private|exe|dll|txt|log|json|csv|zip|mov|pdf|js|docx?|sh|ps1|bat|bin|png|jpg|msi)$/.test(v)) return;
+    for (const label of v.split(".")) {
+      if (!/^[a-z0-9](?:[a-z0-9-]{0,29}[a-z0-9])?$/.test(label)) return;
+      if (/^(?:internal|intranet|private|localhost|corp|local|lan|vpn-internal|token|session|key|auth|bearer|api-key|jwt|pass|credential)(?:-|$)|password|apikey|secret|access-token|sessionid/.test(label)) return;
+      if (label.length >= 18 && /\d/.test(label) && /[a-z]/.test(label)) return;
+    }
+    if ((v.match(/(?:\d{1,3}\.){3}\d{1,3}/g) || []).some(x=>!address(x))) return;
+    if (new URL("https://"+v).hostname !== v) return;
+    return "domains";
+  }
+  if (/^[a-f0-9]+$/.test(v) && [["MD5",32],["SHA-1",40],["SHA-256",64]].some(([t,n])=>type===t && v.length===n)) return "files";
+}
+const count = n => Number.isSafeInteger(n) && n >= 0;
+async function query(name, path, value, key) {
+  if (!key?.trim()) return unavailable;
+  const vt = name === "vt";
+  const now = Date.now();
+  const times = recent[name];
+  while (times.length && times[0] <= now-60000) times.shift();
+  if (pause[name] > now || times.length >= (vt ? 4 : 12)) return limited;
+  times.push(now);
+  try {
+    const url = vt ? "https://www.virustotal.com/api/v3/"+path+"/"+value
+      : "https://api.abuseipdb.com/api/v2/check?ipAddress="+encodeURIComponent(value)+"&maxAgeInDays=90";
+    const r = await fetch(url, {headers:{Accept:"application/json",[vt?"x-apikey":"Key"]:key.trim()},
+      redirect:"error",signal:AbortSignal.timeout(5500)});
+    if (r.status === 429) {
+      const retry = Number(r.headers.get("retry-after")) || 60;
+      pause[name] = Date.now()+1000*Math.min(86400,Math.max(60,retry));
+      return limited;
+    }
+    if (r.status === 404) return unknown;
+    if (r.status !== 200) return unavailable;
+    const d = (await r.json()).data;
+    if (!vt) {
+      const {abuseConfidenceScore:score,totalReports:reports} = d;
+      if (address(d.ipAddress)!==address(value) || !count(score) || score>100 || !count(reports)) return unavailable;
+      return {status:"ok",score,reports,days:90};
+    }
+    const a = d.attributes;
+    if (path === "files") {
+      const field = value.length===32 ? "md5" : value.length===40 ? "sha1" : "sha256";
+      if (d.type!=="file" || !/^[a-f0-9]{64}$/.test(d.id) || (field==="sha256"?d.id:a[field])!==value) return unavailable;
+    } else if (path === "ip_addresses") {
+      if (d.type!=="ip_address" || address(d.id)!==address(value)) return unavailable;
+    } else if (d.type!=="domain" || d.id!==value) return unavailable;
+    const stats = a.last_analysis_stats;
+    if (!stats) return unknown;
+    const {malicious,suspicious} = stats;
+    if (!count(malicious) || !count(suspicious) || !Object.values(stats).every(count)) return unavailable;
+    const total = Object.values(stats).reduce((x,y)=>x+y,0);
+    if (!total || total>10000) return unknown;
+    const date = count(a.last_analysis_date) && a.last_analysis_date<=now/1000+300 ? a.last_analysis_date : 0;
+    return {status:"ok",malicious,suspicious,total,date};
+  } catch { return unavailable; }
+}
+async function reputation(req, env, headers, fail, n) {
+  try {
+    const text = await req.text();
+    if (text.length!==n) return fail(400);
+    const data = JSON.parse(text);
+    const {type,value,vt,abuse} = data;
+    if (Object.keys(data).length!==4 || typeof vt!=="boolean" || typeof abuse!=="boolean" || !(vt||abuse)) return fail(400);
+    const path = route(type,value);
+    if (!path || (abuse && path!=="ip_addresses")) return fail(400);
+    const [v,a] = await Promise.all([
+      vt ? query("vt",path,value,env.VT_API_KEY) : undefined,
+      abuse ? query("abuse",path,value,env.ABUSEIPDB_API_KEY) : undefined
+    ]);
+    return Response.json({vt:v,abuse:a},{headers});
+  } catch { return fail(400); }
+}

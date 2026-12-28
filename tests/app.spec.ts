@@ -91,12 +91,12 @@ test("mobile layout, light mode, malformed input, decoder to sweep", async ({
   await page.getByLabel("Switch theme").click();
   await page.locator(".tool").last().click();
   const box = page.getByLabel("Original", { exact: true });
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("CyberChef");
+  await page.getByRole("button", { name: "Try Auto Decode" }).click();
   await box.fill("bad!!");
-  await page.getByRole("button", { name: "Decode", exact: true }).click();
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(box).toHaveValue("bad!!");
   await box.fill("ZXhhbXBsZS5vcmc=");
-  await page.getByRole("button", { name: "Decode", exact: true }).click();
   await expect(page.locator("pre:visible").first()).toContainText(
     "example.org",
   );
@@ -273,4 +273,34 @@ test("Opt-in time, session-only settings, legacy defaults ignored", async ({
   ).not.toBeChecked();
   await page.reload();
   await expect(page.getByLabel("Registry RDAP", { exact: true })).toBeChecked();
+});
+
+test("CyberChef search, recipe order, pause, manual baking and reset", async ({
+  page,
+}) => {
+  await page.goto("./#decoder");
+  const btn = (name: string) => page.getByRole("button", { name, exact: true });
+  const box = page.getByLabel("Original", { exact: true });
+  const output = page.locator(".chefOutput>pre");
+  const search = page.getByLabel("Search operations");
+  await box.fill("SGk=");
+  await search.fill("base64");
+  await btn("From Base64").click();
+  await expect(output).toContainText("Hi");
+  await search.fill("");
+  await btn("Uppercase").click();
+  await expect(output).toContainText("HI");
+  await btn("Disable Uppercase").click();
+  await btn("Move Uppercase up").click();
+  await expect(page.locator(".chefTitle").first()).toContainText("Uppercase");
+  await expect(output).toContainText("Hi");
+  await btn("Remove Uppercase").click();
+  await page.getByLabel("Auto Bake").uncheck();
+  await box.fill("SGVsbG8=");
+  await expect(output).toHaveCount(0);
+  await btn("Bake").click();
+  await expect(output).toContainText("Hello");
+  await btn("Clear All").click();
+  await expect(box).toHaveValue("");
+  await expect(page.locator(".chefStep")).toHaveCount(0);
 });

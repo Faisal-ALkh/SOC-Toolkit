@@ -26,6 +26,8 @@ export const sources = {
   domainLists: "Domain lists",
   urlLists: "Full URL lists",
   hashLists: "File hash lists",
+  vtLive: "VirusTotal live",
+  abuseLive: "AbuseIPDB live",
   ipinfoLive: "IPinfo Lite live",
   geo: "GeoJS location & ASN",
   dns: "Google Public DNS",
@@ -65,6 +67,13 @@ export function sessionDefaults(saved: string | null): Config {
     for (const name of Object.keys(sources) as Source[])
       if (old[name] === false) c[name] = false;
     if (!c.ipinfo || !c.geo) c.ipinfoLive = false;
+    if (!c.ipsum || !c.ipinfoLive || !c.database) {
+      c.vtLive = false;
+      c.abuseLive = false;
+    }
+    if (!c.hashLists || !c.domainLists || !c.dns || !c.rdap || old.vt === false)
+      c.vtLive = false;
+    if (old.abuse === false) c.abuseLive = false;
     return c;
   } catch {
     return defaults;

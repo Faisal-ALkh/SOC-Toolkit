@@ -24,6 +24,7 @@ import { Intel } from "./Intel";
 import { Decoder } from "./Decoder";
 import "@fontsource-variable/inter/index.css";
 import "./style.css";
+import "./chef.css";
 const pages = [
   {
     id: "dashboard",
@@ -49,11 +50,11 @@ const pages = [
   },
   {
     id: "decoder",
-    title: "Base64 Decoder",
+    title: "CyberChef",
     icon: Braces,
     description:
-      "Decode encoded commands, clean text and extract indicators for a sweep.",
-    tags: ["Base64", "Hex", "UTF-16"],
+      "Build a recipe to decode text, clean logs and extract indicators in your browser.",
+    tags: ["Recipes", "Base64", "Hex"],
   },
   {
     id: "settings",
@@ -374,8 +375,7 @@ function App() {
               </h2>
               <p>
                 Paste indicators into Sweep or send them from Intelligence or
-                the decoder. Sending indicators replaces the current Sweep
-                input.
+                CyberChef. Sending indicators replaces the current Sweep input.
               </p>
               <h3>Search scope</h3>
               <p>

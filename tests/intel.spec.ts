@@ -12,6 +12,7 @@ const card = (page: Page, name: string) =>
 const ipinfoURL = new URL(
   "https://soc-toolkit-backend.faisal-alkherayef.workers.dev/v1/ipinfo",
 );
+const reputationURL = new URL("/v1/reputation", ipinfoURL);
 const headers = {
   "access-control-allow-origin": "*",
   "access-control-allow-headers": "authorization",
@@ -57,10 +58,12 @@ async function checkStorage(page: Page) {
     /fixture|token=|example\.org|8\.8\.8\.8|192\.0\.2|10\.10\.0/i,
   );
 }
-test("Typing, selecting an IOC from logs, private IPs, hashes and transfer to Sweep do not call providers", async ({
+test("Typing, private IPs, hashes with VirusTotal off and transfer to Sweep do not call providers", async ({
   page,
 }) => {
   const calls = await intercept(page);
+  await page.goto("./#settings");
+  await page.getByLabel("VirusTotal live", { exact: true }).uncheck();
   await page.goto("./#intelligence");
   await field(page).fill("www.example.org");
   await button(page, "Analyze").hover();
@@ -97,12 +100,64 @@ test("Typing, selecting an IOC from logs, private IPs, hashes and transfer to Sw
   expect(calls).toEqual([]);
 });
 
+test("Default live checks wait for a log selection and send only its public hostname", async ({
+  page,
+}) => {
+  const bodies: unknown[] = [];
+  const calls = await intercept(page, async (route, url) => {
+    if (url.href !== reputationURL.href) return route.abort();
+    bodies.push(JSON.parse(route.request().postData()!));
+    await route.fulfill({ headers, json: { vt: { status: "unknown" } } });
+  });
+  await page.goto("./#intelligence");
+  await expect(button(page, "Analyze")).toHaveAccessibleDescription(
+    /VirusTotal.*scanning.*public dataset/,
+  );
+  for (const input of [
+    "10.0.0.1",
+    "192.0.2.1",
+    "fe80::1",
+    "localhost.local",
+    "https://secret.example.org/login",
+  ]) {
+    await analyze(page, input);
+    await expect(page.locator(".intelVerdict h3")).toHaveText("Unknown");
+  }
+  await analyze(
+    page,
+    JSON.stringify({
+      source: "10.0.0.1",
+      target: "www.example.org",
+      note: "private-log-content",
+    }),
+  );
+  const chosen = button(page, "www[.]example[.]org");
+  await expect(chosen).toHaveAccessibleDescription(
+    /VirusTotal.*scanning.*public dataset/,
+  );
+  await expect(page.locator(".ipDisclosure")).toBeVisible();
+  expect(calls).toEqual([]);
+  await chosen.click();
+  await expect(page.locator(".intelOverview")).toContainText("No report");
+  expect(bodies).toEqual([
+    { type: "Domain", value: "www.example.org", vt: true, abuse: false },
+  ]);
+  expect(JSON.stringify(calls)).not.toMatch(
+    /10\.0\.0\.1|private-log-content|secret|login|localhost/,
+  );
+});
+
 test("One Analyze click requests domain evidence in parallel, keeps secrets local, and renders results independently", async ({
   page,
 }) => {
   let release!: () => void;
   const pending = new Promise<void>((resolve) => (release = resolve));
+  const sent: string[] = [];
   const calls = await intercept(page, async (r, url) => {
+    if (url.href === reputationURL.href) {
+      sent.push(r.request().postData()!);
+      return r.fulfill({ headers, json: { vt: { status: "unknown" } } });
+    }
     if (url.hostname === "dns.google") {
       return r.fulfill({
         headers,
@@ -133,7 +188,10 @@ test("One Analyze click requests domain evidence in parallel, keeps secrets loca
   try {
     await expect(card(page, "Google Public DNS")).toContainText("192.0.2.19");
     await expect(card(page, "Registry RDAP")).toContainText("Loading");
-    await expect.poll(() => calls.length).toBe(6);
+    await expect.poll(() => calls.length).toBe(7);
+    expect(sent.map((body) => JSON.parse(body))).toEqual([
+      { type: "Domain", value: "www.example.org", vt: true, abuse: false },
+    ]);
     expect(
       calls
         .filter((x) => x.hostname === "dns.google")
@@ -142,7 +200,11 @@ test("One Analyze click requests domain evidence in parallel, keeps secrets loca
     ).toEqual(["A", "AAAA", "CNAME", "MX", "TXT"]);
     expect(
       calls.every((x) =>
-        ["dns.google", "rdap.publicinterestregistry.org"].includes(x.hostname),
+        [
+          "dns.google",
+          "rdap.publicinterestregistry.org",
+          reputationURL.hostname,
+        ].includes(x.hostname),
       ),
     ).toBeTruthy();
     expect(JSON.stringify(calls)).not.toMatch(
@@ -172,6 +234,8 @@ test("A failed request preserves registration and stale responses cannot replace
   const gate = new Promise<void>((resolve) => (release = resolve));
   const finished = new Promise<void>((resolve) => (done = resolve));
   const calls = await intercept(page, async (r, url) => {
+    if (url.href === reputationURL.href)
+      return r.fulfill({ headers, json: { vt: { status: "unknown" } } });
     if (url.hostname === "dns.google") return r.abort();
     if (url.pathname.endsWith("/example.org")) {
       await gate;
@@ -189,7 +253,7 @@ test("A failed request preserves registration and stale responses cannot replace
   await page.goto("./#intelligence");
   await analyze(page, "example.org");
   try {
-    await expect.poll(() => calls.length).toBe(6);
+    await expect.poll(() => calls.length).toBe(7);
     await expect(card(page, "Google Public DNS")).toContainText("Unavailable");
     await analyze(page, "example.com");
     await expect(card(page, "Registry RDAP")).toContainText("current fixture");
@@ -224,6 +288,8 @@ test("No API key fields or prompts, even with old preferences or disabled source
     "Google Public DNS",
     "GeoJS location & ASN",
     "IPinfo Lite live",
+    "VirusTotal live",
+    "AbuseIPDB live",
     "DB-IP Lite ranges",
     "IPinfo Lite ranges",
     "IPsum, CINS Army and Feodo Tracker",
@@ -286,6 +352,8 @@ test("IPinfo live uses the Worker only after Analyze and avoids a range download
   for (const label of [
     "Google Public DNS",
     "GeoJS location & ASN",
+    "VirusTotal live",
+    "AbuseIPDB live",
     "DB-IP Lite ranges",
     "IPsum, CINS Army and Feodo Tracker",
   ])
@@ -313,6 +381,107 @@ test("IPinfo live uses the Worker only after Analyze and avoids a range download
     /authorization|cookie|referer|key|token/i,
   );
   expect(network).toEqual([]);
+  await checkStorage(page);
+});
+test("Reputation checks disclose public sharing, wait for Analyze or Enter and send only the selected IOC", async ({
+  page,
+}) => {
+  const bodies: unknown[] = [];
+  const calls = await intercept(page, async (route, url) => {
+    if (url.href !== reputationURL.href) return route.abort();
+    const request = route.request();
+    bodies.push(JSON.parse(request.postData()!));
+    const replies = [
+      {
+        vt: { status: "ok", malicious: 0, suspicious: 0, total: 90 },
+        abuse: { status: "ok", score: 0, reports: 0, days: 90 },
+      },
+      {
+        vt: {
+          status: "ok",
+          malicious: 1,
+          suspicious: 2,
+          total: 90,
+          date: Math.floor(Date.now() / 1000),
+        },
+        abuse: { status: "ok", score: 50, reports: 23, days: 90 },
+        secret: "never-display-this",
+      },
+      { vt: { status: "limited" } },
+      { vt: { status: "unknown" } },
+    ];
+    await route.fulfill({ headers, json: replies[bodies.length - 1] ?? {} });
+  });
+  await page.goto("./#settings");
+  for (const label of [
+    "Google Public DNS",
+    "Registry RDAP",
+    "GeoJS location & ASN",
+    "IPinfo Lite live",
+    "IPinfo Lite ranges",
+    "DB-IP Lite ranges",
+    "IPsum, CINS Army and Feodo Tracker",
+    "File hash lists",
+    "Domain lists",
+  ])
+    await page.getByLabel(label, { exact: true }).uncheck();
+  await page.goto("./#intelligence");
+  const summary = page.locator(".intelSummary .intelOverview");
+  const verdict = page.locator(".intelVerdict h3");
+  await field(page).fill("8.8.8.8");
+  await expect(
+    page.getByRole("checkbox", { name: /Include VirusTotal/ }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByText(/VirusTotal.*scanning.*public dataset/i),
+  ).toBeVisible();
+  await expect(
+    page.getByText(/Do not enter confidential indicators/i),
+  ).toBeVisible();
+  expect(calls).toEqual([]);
+  await button(page, "Analyze").click();
+  await expect(
+    summary.getByRole("heading", { name: "AbuseIPDB" }),
+  ).toBeVisible();
+  await expect(
+    summary.getByText("0 / 90 malicious", { exact: true }),
+  ).toBeVisible();
+  await expect(verdict).toHaveText("Unknown");
+  await field(page).fill("1.1.1.1");
+  expect(calls).toHaveLength(1);
+  await field(page).press("Enter");
+  await expect(
+    summary.getByRole("heading", { name: "VirusTotal" }),
+  ).toBeVisible();
+  await expect(
+    summary.getByText("1 / 90 malicious", { exact: true }),
+  ).toBeVisible();
+  await expect(summary).toContainText("50/100");
+  await expect(summary).toContainText("23 reports");
+  await expect(verdict).toHaveText("Suspicious");
+  await expect(page.locator("body")).not.toContainText("never-display-this");
+  const hash = "abc1".repeat(16);
+  await field(page).fill(hash);
+  expect(calls).toHaveLength(2);
+  await button(page, "Analyze").click();
+  await expect(summary).toContainText("Quota exceeded");
+  await expect(verdict).toHaveText("Unknown");
+  await field(page).fill(
+    "https://fixture:pass@www.example.org/hidden?token=fixture#fragment",
+  );
+  expect(calls).toHaveLength(3);
+  await button(page, "Analyze").click();
+  await expect(summary).toContainText("No report");
+  await expect(verdict).toHaveText("Unknown");
+  expect(calls.map((url) => url.href)).toEqual(
+    Array(4).fill(reputationURL.href),
+  );
+  expect(bodies).toEqual([
+    { type: "IPv4", value: "8.8.8.8", vt: true, abuse: true },
+    { type: "IPv4", value: "1.1.1.1", vt: true, abuse: true },
+    { type: "SHA-256", value: hash, vt: true, abuse: false },
+    { type: "Domain", value: "www.example.org", vt: true, abuse: false },
+  ]);
   await checkStorage(page);
 });
 test("IPinfo falls back to local ranges while blocklist and PTR evidence stay independent", async ({
@@ -393,6 +562,7 @@ test("IPinfo falls back to local ranges while blocklist and PTR evidence stay in
     "dns.google",
     "get.geojs.io",
     ipinfoURL.hostname,
+    reputationURL.hostname,
   ]);
   expect(feedLoads).toBe(1);
   await expect(page.locator(".intelVerdict h3")).toHaveText("Suspicious");
@@ -580,7 +750,7 @@ test("Full address and domain list results are separate even when one list fails
     await route.continue();
   });
   await page.goto("./#settings");
-  for (const label of ["Google Public DNS", "Registry RDAP"])
+  for (const label of ["Google Public DNS", "Registry RDAP", "VirusTotal live"])
     await page.getByLabel(label, { exact: true }).uncheck();
   await page.goto("./#intelligence");
   await field(page).fill(url);

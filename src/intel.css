@@ -30,6 +30,16 @@
   margin-top: 8px;
   font-size: 13px;
 }
+.ipDisclosure strong {
+  display: block;
+  font-weight: 600;
+  color: var(--text);
+}
+.intelOverview h3 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
 .intelSources .finding a {
   margin: 0;
 }

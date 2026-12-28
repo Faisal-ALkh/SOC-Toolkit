@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseReport } from "../src/Reports";
 import { lookup, plan } from "../src/providers";
+import { verdict } from "../src/verdict";
 import { classify } from "../src/ioc";
 import { defaults } from "../src/config";
 import { feedResult, geoInfo, reverseName } from "../src/ipEvidence";
@@ -104,6 +105,8 @@ test("Public IP plans work without keys, protect sensitive inputs and limit disc
       "CINS Army",
       "Feodo Tracker",
       "Reverse DNS",
+      "VirusTotal · live",
+      "AbuseIPDB · live",
     ],
   );
   assert.equal(reverseName("192.0.2.8"), "8.2.0.192.in-addr.arpa");
@@ -111,6 +114,131 @@ test("Public IP plans work without keys, protect sensitive inputs and limit disc
     reverseName("2001:db8::1"),
     "1." + "0.".repeat(23) + "8.b.d.0.1.0.0.2.ip6.arpa",
   );
+});
+const reports = (input: string, vtLive = true, abuseLive = true) =>
+  plan(classify(input), { ...defaults, vtLive, abuseLive }, true).filter(
+    (p) => p.name.endsWith(" · live") && p.get,
+  );
+const retrieve = async (input: string, vt = true, abuse = true) => {
+  const controller = new AbortController();
+  return Promise.all(
+    reports(input, vt, abuse).map((p) => lookup(p, controller)),
+  );
+};
+test("One reputation request shares only a validated address, hostname or file digest", async (t) => {
+  const calls: Request[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, o: RequestInit) => {
+    calls.push(new Request(url, o));
+    return Response.json({
+      vt: { status: "unknown" },
+      abuse: { status: "unknown" },
+    });
+  });
+  for (const input of [
+    "8.8.8.8",
+    "[2001:4860:4860::8888]:443",
+    "www.example.org",
+    "https://user:pass@www.example.org/path?token=test#fragment",
+    "https://8.8.8.8/path",
+    "ab12".repeat(8),
+    "ab12".repeat(10),
+    "ab12".repeat(16),
+  ]) {
+    const row = classify(input);
+    const { type, value } = row.host ? classify(row.host) : row;
+    const abuse = type.startsWith("IP");
+    const cards = await retrieve(input);
+    assert.equal(cards.length, abuse ? 2 : 1, input);
+    assert.equal(calls.length, 1);
+    const req = calls.pop()!;
+    assert.equal(req.method, "POST");
+    assert.equal(
+      req.url,
+      "https://soc-toolkit-backend.faisal-alkherayef.workers.dev/v1/reputation",
+    );
+    assert.equal(req.referrerPolicy, "no-referrer");
+    assert.equal(req.credentials, "omit");
+    assert.equal(req.cache, "no-store");
+    assert.equal(req.redirect, "error");
+    assert.deepEqual(Array.from(req.headers), [["content-type", "text/plain"]]);
+    assert.deepEqual(JSON.parse(await req.text()), {
+      type,
+      value,
+      vt: true,
+      abuse,
+    });
+  }
+  for (const input of [
+    "10.1.2.3",
+    "2001:db8::8",
+    "http://localhost/about",
+    "secret.example.org",
+    "https://8.8.8.8/?token=private",
+    "user@example.org",
+    "ab12".repeat(32),
+  ])
+    assert.deepEqual(reports(input), [], input);
+  assert.deepEqual(reports("8.8.8.8", false, false), []);
+  assert.deepEqual(reports("example.org", false, true), []);
+  for (const vt of [true, false]) {
+    const cards = await retrieve("8.8.8.8", vt, !vt);
+    assert.equal(cards.length, 1);
+    assert.equal(cards[0].name, vt ? "VirusTotal · live" : "AbuseIPDB · live");
+    assert.deepEqual(JSON.parse(await calls.pop()!.text()), {
+      type: "IPv4",
+      value: "8.8.8.8",
+      vt,
+      abuse: !vt,
+    });
+  }
+  assert.equal(calls.length, 0);
+});
+test("Live reputation handles independent detections, misses and limits without declaring an IOC safe", async (t) => {
+  const ip = "8.8.8.8";
+  const vt = {
+    status: "ok",
+    malicious: 0,
+    suspicious: 0,
+    total: 90,
+    date: Math.floor(Date.now() / 1000),
+  };
+  const abuse = { status: "ok", score: 0, reports: 20, days: 90 };
+  const responses = [
+    { vt, abuse },
+    { vt: { ...vt, malicious: 2 }, abuse: { status: "limited" } },
+    { vt: { status: "unknown" }, abuse: { ...abuse, score: 64 } },
+    { vt: { status: "limited" }, abuse: { status: "unavailable" } },
+    { vt: { ...vt, suspicious: 1 } },
+    { vt: { ...vt, malicious: 91 }, abuse: { ...abuse, score: 101 } },
+  ];
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ ...responses.shift(), token: "private-value" }),
+  );
+  const clean = await retrieve(ip);
+  assert.equal(verdict(classify(ip), clean).label, "Unknown");
+  assert.equal(clean[0].data?.["Malicious engines"], "0 / 90");
+  assert.equal(clean[1].data?.["Abuse confidence"], "0/100");
+  assert.doesNotMatch(JSON.stringify(clean), /private-value/);
+  const flagged = await retrieve(ip);
+  assert.equal(flagged[1].status, "Quota exceeded");
+  assert.equal(verdict(classify(ip), flagged).label, "Suspicious");
+  assert.match(verdict(classify(ip), flagged).reason, /VirusTotal/);
+  const reported = await retrieve(ip);
+  assert.equal(reported[0].status, "No report");
+  assert.equal(verdict(classify(ip), reported).label, "Suspicious");
+  assert.match(verdict(classify(ip), reported).reason, /AbuseIPDB/);
+  const limited = await retrieve(ip);
+  assert.deepEqual(
+    limited.map((p) => p.status),
+    ["Quota exceeded", "Unavailable"],
+  );
+  assert.equal(verdict(classify(ip), limited).label, "Unknown");
+  const url = "https://example.org/test";
+  const hostOnly = await retrieve(url);
+  assert.equal(verdict(classify(url), hostOnly).label, "Suspicious");
+  const invalid = await retrieve(ip);
+  assert.equal(verdict(classify(ip), invalid).label, "Unknown");
+  assert.ok(invalid.every((p) => !p.data));
 });
 test("GeoJS omits absent information and validates identity", () => {
   assert.throws(() => geoInfo({ ip: "8.8.8.8" }, "1.1.1.1"));

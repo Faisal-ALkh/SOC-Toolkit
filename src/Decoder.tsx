@@ -1,20 +1,32 @@
-import { useMemo, useRef, useState } from "react";
-import { ArrowLeftRight, Expand, ScanLine, X, Play } from "lucide-react";
-import { clean, decode, encodings, hex } from "./codec";
-import { formats } from "./config";
+import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import {
+  ArrowLeftRight,
+  Expand,
+  ScanLine,
+  X,
+  Play,
+  Search,
+  Plus,
+  ArrowUp,
+  ArrowDown,
+  GripVertical,
+  ListOrdered,
+  Layers,
+  Clipboard,
+  FileOutput,
+  Trash2,
+  Pause,
+  RotateCcw,
+  ShieldCheck,
+} from "lucide-react";
+import { clean, encodings, hex } from "./codec";
+import { type Step, bake, groups, formats, maxSteps, strings } from "./recipe";
 import type { Row } from "./ioc";
 import { Code, Clip, Save, Select, Toggle, useJob } from "./ui";
 
-type Result = ReturnType<typeof decode>;
+type Result = ReturnType<typeof bake>;
 type Props = { send: (v: string) => void; reset: () => void };
-
-const filters = [
-  "Remove NUL",
-  "Normalize EOL",
-  "Trim spaces",
-  "Join lines",
-  "Show hidden",
-];
+type Item = Step & { id: number };
 const views = [
   "Cleaned",
   "Decoded",
@@ -22,65 +34,98 @@ const views = [
   "Readable strings",
   "Compare",
 ];
-function cleanView(text: string, flags: string[]) {
-  return clean(
-    text,
-    flags.filter((flag) => flag !== "Show hidden"),
-  );
-}
-
 export function Decoder({ send, reset }: Props) {
-  const [input, setInput] = useState("");
-  const [format, setFormat] = useState("");
-  const [charset, setCharset] = useState("Auto");
-  const [depth, setDepth] = useState("1");
-  const [result, setResult] = useState<Result>();
-  const [view, setView] = useState("Cleaned");
-  const [history, setHistory] = useState<string[]>([]);
-  const [flags, setFlags] = useState<string[]>([]);
-  const [lines, setLines] = useState(true);
-  const [wrap, setWrap] = useState(true);
-  const [expanded, setExpanded] = useState(false);
-  const [iocs, setIocs] = useState<string[]>();
-  const dialog = useRef<HTMLDialogElement>(null);
+  const [input, setInput] = useState(""),
+    [recipe, setRecipe] = useState<Item[]>([]),
+    [search, setSearch] = useState(""),
+    [auto, setAuto] = useState(true),
+    [result, setResult] = useState<Result>(),
+    [view, setView] = useState("Cleaned"),
+    [history, setHistory] = useState<string[]>([]),
+    [flags, setFlags] = useState<string[]>([]),
+    [lines, setLines] = useState(true),
+    [wrap, setWrap] = useState(true),
+    [expanded, setExpanded] = useState(false),
+    [iocs, setIocs] = useState<string[]>();
+  const dialog = useRef<HTMLDialogElement>(null),
+    id = useRef(0),
+    timer = useRef<number>(undefined);
+  const dragged = useRef<string | number | null>(null);
   const job = useJob();
-  const f = format || "Auto";
-  const encoding = f.startsWith("Encode");
-  const plain = f === "Plain text";
-  const binary = !plain && !encoding && charset === "Binary";
-  const action = encoding ? "Encode" : plain ? "Clean text" : "Decode";
   const raw = result?.text ?? "";
-  const cleaned = useMemo(() => cleanView(raw, flags), [raw, flags]);
+  const binary = result?.step.endsWith("Binary hex");
+  const cleaned = useMemo(
+    () =>
+      clean(
+        raw,
+        flags.filter((f) => f !== "Show hidden"),
+      ),
+    [raw, flags],
+  );
   const shown = useMemo(() => {
     if (!result) return "";
-    if (view === "Hex bytes")
-      return result.step.endsWith("Binary hex") ? raw : hex(result.bytes);
-    if (view === "Readable strings")
-      return (cleaned.match(/[^\p{Cc}\p{Cf}\p{Cs}\uFFFD]{4,}/gu) || []).join(
-        "\n",
-      );
+    if (view === "Hex bytes") return binary ? raw : hex(result.bytes);
+    if (view === "Readable strings") return strings(cleaned);
     const s = view === "Decoded" ? raw : cleaned;
     return flags.includes("Show hidden") ? clean(s, ["Show hidden"]) : s;
-  }, [result, raw, cleaned, flags, view]);
+  }, [result, raw, cleaned, flags, view, binary]);
   const found = iocs?.join("\n") ?? "";
   function record(s: string) {
     setHistory((prev) => [s, ...prev].slice(0, 50));
   }
   function invalidate() {
+    window.clearTimeout(timer.current);
     job.stop();
     setResult(undefined);
     setIocs(undefined);
   }
   function run() {
     invalidate();
-    job.run<Result>(
-      { job: "decode", input, f, e: charset, depth: Number(depth) },
-      (r) => {
-        setResult(r);
-        setView(r.step.endsWith("Binary hex") ? "Hex bytes" : "Cleaned");
-        record(r.history.join(" / "));
-      },
-    );
+    if (!input) return;
+    job.run<Result>({ job: "bake", input, steps: recipe }, (r) => {
+      setResult(r);
+      if (r.step.endsWith("Binary hex")) {
+        setView("Hex bytes");
+        setFlags([]);
+      } else setView((v) => (v === "Hex bytes" ? "Cleaned" : v));
+      record(r.history.join(" → "));
+    });
+  }
+  useEffect(() => {
+    if (auto && input) timer.current = window.setTimeout(run, 230);
+    return () => window.clearTimeout(timer.current);
+  }, [input, recipe, auto]);
+  function update(next: Item[]) {
+    invalidate();
+    setRecipe(next);
+  }
+  function change(i: number, patch: Partial<Step>) {
+    update(recipe.map((x, n) => (n === i ? { ...x, ...patch } : x)));
+  }
+  function add(op: string, idx = recipe.length) {
+    if (recipe.length >= maxSteps) return;
+    const next = [...recipe];
+    next.splice(idx, 0, { op, id: id.current++ });
+    update(next);
+  }
+  function move(i: number, j: number) {
+    const next = [...recipe];
+    const [item] = next.splice(i, 1);
+    next.splice(j, 0, item);
+    update(next);
+  }
+  function drag(e: DragEvent, source: string | number) {
+    dragged.current = source;
+    e.dataTransfer.setData("application/x-soc-recipe", "step");
+    e.dataTransfer.effectAllowed = typeof source === "number" ? "move" : "copy";
+  }
+  function drop(e: DragEvent, index: number) {
+    e.preventDefault();
+    e.stopPropagation();
+    const source = dragged.current;
+    dragged.current = null;
+    if (typeof source === "number") move(source, index);
+    if (typeof source === "string") add(source, index);
   }
   function changeFilter(label: string, on: boolean) {
     job.stop();
@@ -90,19 +135,18 @@ export function Decoder({ send, reset }: Props) {
     record((on ? "Enabled " : "Disabled ") + label);
   }
   function swap() {
-    const before = input;
+    invalidate();
     setInput(shown);
+    setFlags([]);
+    setRecipe([]);
+    setView("Decoded");
+    setAuto(false);
     setResult({
-      text: before,
-      bytes: new TextEncoder().encode(before),
-      history: ["Swapped · original as UTF-8"],
+      text: input,
+      bytes: new TextEncoder().encode(input),
+      history: ["Original input"],
       step: "Swapped",
     });
-    setIocs(undefined);
-    setFlags([]);
-    setView("Decoded");
-    setFormat(encoding ? f.slice(7) : view === "Hex bytes" ? "Hex" : "Auto");
-    if (!encoding) setCharset("Auto");
     record("Swapped input and output");
   }
   const output = (
@@ -131,186 +175,309 @@ export function Decoder({ send, reset }: Props) {
       )}
     </>
   );
+  const q = search.toLowerCase().trim();
+  const matches = Object.entries(groups)
+    .map(([name, ops]) => ({
+      name,
+      ops: ops.filter((op) =>
+        (name + " " + op + (op === "Auto Decode" ? " PowerShell UTF-16" : ""))
+          .toLowerCase()
+          .includes(q),
+      ),
+    }))
+    .filter((g) => g.ops.length);
   return (
-    <>
-      <section>
-        <div className="row">
-          <Select
-            label="Format"
-            list={[...formats, "Plain text"]}
-            value={f}
-            set={(v) => {
-              invalidate();
-              if (charset === "Binary") setCharset("Auto");
-              setFormat(v);
-            }}
-          />
-          {!plain && (
-            <Select
-              label="Character encoding"
-              list={encoding ? encodings : [...encodings, "Binary"]}
-              value={charset}
-              set={(v) => {
-                invalidate();
-                setCharset(v);
+    <div className="chef">
+      <div className="chefGrid">
+        <section className="chefPalette">
+          <div className="chefBar">
+            <h2>
+              <Layers />
+              Operations
+            </h2>
+            <small>{Object.values(groups).flat().length}</small>
+          </div>
+          <div className="chefSearch">
+            <Search />
+            <input
+              type="search"
+              aria-label="Search operations"
+              placeholder="Search operations"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && matches.length) add(matches[0].ops[0]);
               }}
             />
-          )}
-          {!encoding && !plain && !binary && (
-            <Select
-              label="Max layers"
-              list={["1", "2", "3", "4", "5"]}
-              value={depth}
-              set={(v) => {
-                invalidate();
-                setDepth(v);
-              }}
-            />
-          )}
-          <button
-            className="primary"
-            onClick={run}
-            disabled={!input || job.busy}
-          >
-            <Play />
-            {action}
-          </button>
-          <button
-            title="Use the visible output as input"
-            disabled={!shown || job.busy || shown.length > 500000}
-            onClick={swap}
-          >
-            <ArrowLeftRight />
-            Swap
-          </button>
-          <button
-            onClick={() => {
-              job.stop();
-              reset();
-            }}
-          >
-            Clear
-          </button>
-        </div>
-        <p>
-          {plain
-            ? "Apply cleanup directly to the original text."
-            : binary
-              ? "Binary displays the original bytes as hex. PowerShell arguments always use UTF-16LE."
-              : "Auto recognizes PowerShell -enc and -EncodedCommand as UTF-16LE. Choose a format to override ambiguous hex or Base64."}
-        </p>
-        {job.busy && <p role="status">Processing…</p>}
-        {job.error && <p role="alert">{job.error}</p>}
-      </section>
-      <div className="grid lg:grid-cols-2 gap-4">
-        <section className="min-w-0">
-          <h2>Original</h2>
-          <textarea
-            aria-label="Original"
-            autoComplete="off"
-            spellCheck={false}
-            autoCapitalize="off"
-            wrap={wrap ? "soft" : "off"}
-            rows={12}
-            style={{ minHeight: "16rem" }}
-            value={input}
-            placeholder="Paste encoded data, a PowerShell command or text to encode…"
-            onChange={(e) => {
-              invalidate();
-              setInput(e.target.value);
-            }}
-          />
-          <div className="row">
-            <small>{input.length.toLocaleString()} / 500,000 characters</small>
-            <Clip data={input} label="Copy original" />
-            <Save file="original.txt" data={input} />
+          </div>
+          <div className="chefOps">
+            {matches.map(({ name, ops }) => (
+              <div key={name}>
+                <h3>{name}</h3>
+                {ops.map((op) => (
+                  <button
+                    key={op}
+                    draggable
+                    disabled={recipe.length >= maxSteps}
+                    onDragStart={(e) => drag(e, op)}
+                    onDragEnd={() => (dragged.current = null)}
+                    onClick={() => add(op)}
+                  >
+                    <GripVertical />
+                    {op}
+                    <Plus />
+                  </button>
+                ))}
+              </div>
+            ))}
+            {!matches.length && <p>No matching operations</p>}
           </div>
         </section>
-        <section className="min-w-0">
-          <div className="row">
-            <h2>Output</h2>
-            {result?.step.endsWith("Binary hex") ? (
-              <strong>Hex bytes</strong>
-            ) : (
-              <Select label="View" value={view} list={views} set={setView} />
-            )}
+        <section
+          className="chefRecipe"
+          onDragOver={(e) => e.preventDefault()}
+          onDrop={(e) => drop(e, recipe.length)}
+        >
+          <div className="chefBar">
+            <h2>
+              <ListOrdered />
+              Recipe
+            </h2>
             <button
-              title="Expand output"
-              aria-label="Full screen"
-              disabled={!result}
-              onClick={() => {
-                setExpanded(true);
-                dialog.current?.showModal();
-              }}
+              aria-label="Clear recipe"
+              title="Clear recipe"
+              disabled={!recipe.length}
+              onClick={() => update([])}
             >
-              <Expand />
+              <Trash2 />
             </button>
           </div>
-          {result ? (
-            <>
-              <p role="status">
-                {result.history.join(" / ")} ·{" "}
-                {result.bytes.length.toLocaleString()} bytes
-              </p>
-              {output}
-            </>
-          ) : (
-            <p>Run {action} to view the result.</p>
-          )}
-          <div className="row">
-            <Toggle label="Line numbers" value={lines} set={setLines} />
-            <Toggle label="Wrap" value={wrap} set={setWrap} />
-            <Clip data={shown} />
-            <Save data={shown} file="output.txt" />
-          </div>
-          <dialog
-            ref={dialog}
-            onClose={() => setExpanded(false)}
-            aria-label="Full screen output"
-            className="m-auto w-[96vw] max-w-none h-[94vh] backdrop:bg-black/60 [&_pre]:max-h-none"
-            style={{ background: "inherit", color: "inherit" }}
-          >
-            <section className="min-h-full">
-              <div className="row">
-                <h2>{view}</h2>
-                <button onClick={() => dialog.current?.close()}>
-                  <X />
-                  Close
+          <div className="chefSteps">
+            {recipe.map(
+              ({ op, charset = "Auto", depth = 1, disabled, id }, i) => {
+                const encode = groups.Encode.includes(op);
+                return (
+                  <div
+                    className={"chefStep" + (disabled ? " paused" : "")}
+                    key={id}
+                    draggable
+                    onDragStart={(e) => drag(e, i)}
+                    onDragEnd={() => (dragged.current = null)}
+                    onDrop={(e) => drop(e, i)}
+                  >
+                    <div className="chefTitle">
+                      <GripVertical />
+                      <span>{i + 1}</span>
+                      {op}
+                    </div>
+                    <div className="chefTools">
+                      <button
+                        title="Move up"
+                        aria-label={"Move " + op + " up"}
+                        disabled={!i}
+                        onClick={() => move(i, i - 1)}
+                      >
+                        <ArrowUp />
+                      </button>
+                      <button
+                        title="Move down"
+                        aria-label={"Move " + op + " down"}
+                        disabled={i === recipe.length - 1}
+                        onClick={() => move(i, i + 1)}
+                      >
+                        <ArrowDown />
+                      </button>
+                      <button
+                        title={disabled ? "Enable" : "Disable"}
+                        aria-label={(disabled ? "Enable " : "Disable ") + op}
+                        onClick={() => change(i, { disabled: !disabled })}
+                      >
+                        {disabled ? <Play /> : <Pause />}
+                      </button>
+                      <button
+                        title="Remove step"
+                        aria-label={"Remove " + op}
+                        onClick={() =>
+                          update(recipe.filter((x) => x.id !== id))
+                        }
+                      >
+                        <X />
+                      </button>
+                    </div>
+                    {Object.hasOwn(formats, op) && !disabled && (
+                      <div className="chefOptions">
+                        <Select
+                          label="Character encoding"
+                          list={encode ? encodings : [...encodings, "Binary"]}
+                          value={charset}
+                          set={(charset) => change(i, { charset })}
+                        />
+                        {!encode && charset !== "Binary" && (
+                          <Select
+                            label="Max layers"
+                            value={String(depth)}
+                            list={["1", "2", "3", "4", "5"]}
+                            set={(v) => change(i, { depth: Number(v) })}
+                          />
+                        )}
+                      </div>
+                    )}
+                    {disabled && <small>Disabled</small>}
+                  </div>
+                );
+              },
+            )}
+            {!recipe.length ? (
+              <div className="chefEmpty">
+                <ListOrdered />
+                <strong>Start a recipe</strong>
+                <p>
+                  Click or drag operations here. Steps run from top to bottom.
+                </p>
+                <button onClick={() => add("Auto Decode")}>
+                  Try Auto Decode
                 </button>
-                <Clip data={shown} />
-                <Save data={shown} file="output.txt" />
+                <small>Recognizes PowerShell -enc and nested encodings.</small>
               </div>
-              {expanded && output}
-            </section>
-          </dialog>
+            ) : (
+              <small className="chefHint">
+                {recipe.length < maxSteps
+                  ? "Drop another operation here"
+                  : "20-step limit reached"}
+              </small>
+            )}
+          </div>
+          <div className="chefBake">
+            <button
+              className="primary"
+              disabled={!input || job.busy}
+              onClick={run}
+            >
+              <Play />
+              Bake
+            </button>
+            <Toggle label="Auto Bake" value={auto} set={setAuto} />
+          </div>
         </section>
-      </div>
-      <section>
-        <h2>Text cleanup</h2>
-        <fieldset
-          className="row"
-          disabled={result?.step.endsWith("Binary hex")}
-        >
-          {filters.map((label) => (
-            <Toggle
-              key={label}
-              label={label}
-              value={flags.includes(label)}
-              set={(x) => changeFilter(label, x)}
+        <div className="chefEditors">
+          <section className="chefInput">
+            <div className="chefBar">
+              <h2>
+                <Clipboard />
+                Input
+              </h2>
+              <small>{input.length.toLocaleString()} / 500,000</small>
+              <button
+                aria-label="Clear input"
+                title="Clear input"
+                disabled={!input}
+                onClick={() => {
+                  invalidate();
+                  setInput("");
+                }}
+              >
+                <Trash2 />
+              </button>
+            </div>
+            <textarea
+              aria-label="Original"
+              spellCheck={false}
+              autoCapitalize="off"
+              autoComplete="off"
+              wrap={wrap ? "soft" : "off"}
+              value={input}
+              onChange={(e) => {
+                invalidate();
+                setInput(e.target.value);
+              }}
+              placeholder="Paste text, encoded data or a PowerShell command…"
             />
-          ))}
-        </fieldset>
-        <p>
-          Remove NUL affects actual U+0000 characters only. Literal{" "}
-          <code>{"\\x00"}</code> stays intact. Hex shows the final layer’s bytes
-          before cleanup.
-        </p>
-        <div className="row">
+            <div className="chefTools">
+              <Clip data={input} label="Copy original" />
+              <Save file="original.txt" data={input} />
+              <button
+                title="Swap and clear recipe"
+                disabled={!shown || job.busy || shown.length > 500000}
+                onClick={swap}
+              >
+                <ArrowLeftRight />
+                Swap
+              </button>
+            </div>
+          </section>
+          <section className="chefOutput">
+            <div className="chefBar">
+              <h2>
+                <FileOutput />
+                Output
+              </h2>
+              {binary ? (
+                <strong>Hex bytes</strong>
+              ) : (
+                <Select label="View" list={views} value={view} set={setView} />
+              )}
+              <button
+                aria-label="Full screen"
+                title="Expand output"
+                disabled={!result}
+                onClick={() => {
+                  setExpanded(true);
+                  dialog.current?.showModal();
+                }}
+              >
+                <Expand />
+              </button>
+            </div>
+            {job.error ? (
+              <p role="alert">{job.error}</p>
+            ) : result ? (
+              <>
+                {output}
+                <small role="status">
+                  {result.history.join(" → ")} ·{" "}
+                  {result.bytes.length.toLocaleString()} bytes
+                </small>
+              </>
+            ) : (
+              <div className="chefPlaceholder" role="status">
+                {job.busy
+                  ? "Processing…"
+                  : auto
+                    ? "Your result will appear here."
+                    : "Select Bake to run your recipe."}
+              </div>
+            )}
+            <div className="chefTools">
+              <Clip data={shown} />
+              <Save data={shown} file="output.txt" />
+              <Toggle label="Line numbers" value={lines} set={setLines} />
+              <Toggle label="Wrap" value={wrap} set={setWrap} />
+            </div>
+            <dialog
+              ref={dialog}
+              onClose={() => setExpanded(false)}
+              aria-label="Full screen output"
+            >
+              <section>
+                <div className="chefBar">
+                  <h2>{view}</h2>
+                  <Clip data={shown} />
+                  <Save data={shown} file="output.txt" />
+                  <button onClick={() => dialog.current?.close()}>
+                    <X />
+                    Close
+                  </button>
+                </div>
+                {expanded && output}
+              </section>
+            </dialog>
+          </section>
+        </div>
+      </div>
+      <section className="chefFooter">
+        <div className="chefTools">
           <button
-            disabled={
-              !cleaned || job.busy || result?.step.endsWith("Binary hex")
-            }
-            title="Extract indicators from cleaned text"
+            disabled={!cleaned || job.busy || binary}
             onClick={() =>
               job.run<Row[]>({ input: cleaned, mixed: true }, (rows) => {
                 const indicators = rows
@@ -327,6 +494,19 @@ export function Decoder({ send, reset }: Props) {
           <button disabled={!found || job.busy} onClick={() => send(found)}>
             Send to IOC Sweep
           </button>
+          <small>
+            <ShieldCheck />
+            Processed locally
+          </small>
+          <button
+            onClick={() => {
+              job.stop();
+              reset();
+            }}
+          >
+            <RotateCcw />
+            Clear
+          </button>
         </div>
         {iocs && (
           <>
@@ -335,11 +515,28 @@ export function Decoder({ send, reset }: Props) {
           </>
         )}
         <details>
+          <summary>Output cleanup</summary>
+          <fieldset className="row" disabled={binary || job.busy}>
+            {groups.Cleanup.map((label) => (
+              <Toggle
+                key={label}
+                label={label}
+                value={flags.includes(label)}
+                set={(v) => changeFilter(label, v)}
+              />
+            ))}
+          </fieldset>
+          <p>
+            Compare shows the effect of these filters on your recipe result.
+            Remove NUL preserves literal <code>{"\\x00"}</code> text.
+          </p>
+        </details>
+        <details>
           <summary>Operation history ({history.length})</summary>
           {history.length ? (
             <ol>
-              {history.map((line, i) => (
-                <li key={i}>{line}</li>
+              {history.map((s, i) => (
+                <li key={i}>{s}</li>
               ))}
             </ol>
           ) : (
@@ -347,6 +544,6 @@ export function Decoder({ send, reset }: Props) {
           )}
         </details>
       </section>
-    </>
+    </div>
   );
 }

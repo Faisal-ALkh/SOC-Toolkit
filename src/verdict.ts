@@ -72,9 +72,7 @@ function match(card: Card) {
 }
 export const listed = (card: Card) => !!match(card);
 
-function supplied(cards: Card[]): Verdict {
-  const vt = cards.find((x) => x.name === "VirusTotal · supplied report");
-  const abuse = cards.find((x) => x.name === "AbuseIPDB · supplied report");
+function reputationReasons(vt?: Card, abuse?: Card, hostOnly = false) {
   const reasons = [];
   for (const category of ["Malicious", "Suspicious"]) {
     const ratio = vt?.data?.[category + " engines"];
@@ -84,7 +82,7 @@ function supplied(cards: Card[]): Verdict {
           ratio +
           " " +
           category.toLowerCase() +
-          " engine results.",
+          (hostOnly ? " engine results for the URL host." : " engine results."),
       );
   }
   if (!reasons.length && vt?.data?.["Flagged vendor entries"])
@@ -93,7 +91,19 @@ function supplied(cards: Card[]): Verdict {
     );
   const score = abuse?.data?.["Abuse confidence"];
   if (score && parseInt(score, 10) > 0)
-    reasons.push("AbuseIPDB reports " + score + " abuse confidence.");
+    reasons.push(
+      "AbuseIPDB reports " +
+        score +
+        " abuse confidence" +
+        (hostOnly ? " for the URL host." : "."),
+    );
+  return reasons;
+}
+
+function supplied(cards: Card[]): Verdict {
+  const vt = cards.find((x) => x.name === "VirusTotal · supplied report");
+  const abuse = cards.find((x) => x.name === "AbuseIPDB · supplied report");
+  const reasons = reputationReasons(vt, abuse);
   return {
     label: reasons.length ? "Suspicious" : "Unknown",
     reason: reasons.length
@@ -126,6 +136,12 @@ export function verdict(row: Row, cards: Card[]): Verdict {
     };
 
   const feeds = cards.filter((x) => reputationFeeds.includes(x.name));
+  const live = cards.filter((x) => x.name.endsWith(" · live"));
+  const liveReasons = reputationReasons(
+    live.find((x) => x.name === "VirusTotal · live"),
+    live.find((x) => x.name === "AbuseIPDB · live"),
+    row.type === "URL",
+  );
   const notes: string[] = [];
   if (row.type === "URL") {
     const skipped = cards.find((x) => x.name === "Full URL");
@@ -149,6 +165,8 @@ export function verdict(row: Row, cards: Card[]): Verdict {
   if (old.length) notes.push(countLists(old.length) + " historical");
   if (missing) notes.push(countLists(missing) + " unavailable");
   if (pending) notes.push(countLists(pending) + " pending");
+  for (const card of live.filter((x) => !x.data))
+    notes.push(card.name.split(" · ")[0] + " " + card.status.toLowerCase());
 
   const direct = hits.find(
     (x) =>
@@ -168,18 +186,28 @@ export function verdict(row: Row, cards: Card[]): Verdict {
       note: notes.join(" · "),
     };
   }
-  if (pending)
+  if (liveReasons.length)
+    return {
+      label: "Suspicious",
+      reason: liveReasons.join(" "),
+      note: notes.join(" · "),
+    };
+  if (pending || live.some((x) => x.status === "Loading"))
     return {
       label: "Checking",
-      reason: "Checking reputation lists…",
+      reason: "Checking reputation sources…",
       note: notes.join(" · "),
     };
   const reason = misses.length
     ? "No matches in " + countLists(misses.length) + ". Safety is unconfirmed."
-    : missing
-      ? "No reputation lists returned usable results."
-      : row.type === "IPv6" || row.host?.includes(":")
-        ? "The available IP reputation lists cover IPv4 only."
-        : "No reputation lists are enabled for this indicator.";
+    : live.some((x) => x.data)
+      ? "No positive reputation signals. Safety is unconfirmed."
+      : live.length
+        ? "No usable reputation reports. Safety is unconfirmed."
+        : missing
+          ? "No reputation lists returned usable results."
+          : row.type === "IPv6" || row.host?.includes(":")
+            ? "The available IP reputation lists cover IPv4 only."
+            : "No reputation lists are enabled for this indicator.";
   return { label: "Unknown", reason, note: notes.join(" · ") };
 }

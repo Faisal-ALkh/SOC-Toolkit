@@ -349,7 +349,7 @@ test("IPv6 report links and source data keep provider attribution and uncertaint
   );
   assert.deepEqual(
     p.filter((x) => x.get).map((x) => x.name),
-    ["GeoJS", "DB-IP Lite", "IPinfo Lite", "Reverse DNS"],
+    ["GeoJS", "DB-IP Lite", "IPinfo Lite", "Reverse DNS", "VirusTotal · live", "AbuseIPDB · live"],
   );
   const data = { country: "United States" };
   const result = summary(ip, [
@@ -399,7 +399,7 @@ test("Only eligible domains leave the client, concurrent DNS failure leaves RDAP
   assert.ok(defang(input).startsWith("hxxps://"));
   const cards = plan(
     classify(input),
-    { ...defaults, domainLists: false },
+    { ...defaults, domainLists: false, vtLive: false },
     true,
   );
   assert.equal(urls.length, 0);
@@ -461,10 +461,15 @@ test("Only legacy provider opt-outs survive a reload", () => {
     dns: false,
     ipinfo: false,
     ipinfoLive: false,
+    vtLive: false,
+    abuseLive: false,
   });
   assert.equal(sessionDefaults('{"geo":false}').ipinfoLive, false);
   assert.equal(sessionDefaults('{"ipinfoLive":false}').ipinfoLive, false);
   assert.equal(sessionDefaults(null).ipinfoLive, true);
+  assert.equal(sessionDefaults('{"dns":false}').vtLive, false);
+  assert.equal(sessionDefaults('{"hashLists":false}').vtLive, false);
+  assert.equal(sessionDefaults('{"ipsum":false}').abuseLive, false);
 });
 test("CSV protects formula-like cells and quotes data", () => {
   assert.equal(
@@ -522,6 +527,8 @@ test("A disabled source never schedules a request, public input requires explici
     hashLists: false,
     ipinfo: false,
     ipinfoLive: false,
+    vtLive: false,
+    abuseLive: false,
     ipsum: false,
   };
   for (const value of [

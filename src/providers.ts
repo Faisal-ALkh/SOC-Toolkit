@@ -107,6 +107,30 @@ async function readResponse(r: Response, maxLength: number) {
   }
   return s + decoder.decode();
 }
+async function workerRequest(
+  endpoint: "ipinfo" | "reputation",
+  body: string,
+  signal: AbortSignal,
+): Promise<unknown> {
+  signal.throwIfAborted();
+  const response = await fetch(
+    "https://soc-toolkit-backend.faisal-alkherayef.workers.dev/v1/" + endpoint,
+    {
+      method: "POST",
+      headers: { "Content-Type": "text/plain" },
+      body,
+      signal,
+      mode: "cors",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      cache: "no-store",
+      redirect: "error",
+    },
+  );
+  const text = await readResponse(response, 4096);
+  signal.throwIfAborted();
+  return JSON.parse(text);
+}
 async function ipinfoEvidence(
   ip: string,
   c: Config,
@@ -116,24 +140,12 @@ async function ipinfoEvidence(
   if (c.ipinfoLive) {
     const deadline = AbortSignal.timeout(4000);
     try {
-      const response = await fetch(
-        "https://soc-toolkit-backend.faisal-alkherayef.workers.dev/v1/ipinfo",
-        {
-          method: "POST",
-          headers: { "Content-Type": "text/plain" },
-          body: ip,
-          signal: AbortSignal.any([signal, deadline]),
-          mode: "cors",
-          credentials: "omit",
-          referrerPolicy: "no-referrer",
-          cache: "no-store",
-          redirect: "error",
-        },
+      const data = await workerRequest(
+        "ipinfo",
+        ip,
+        AbortSignal.any([signal, deadline]),
       );
-      const text = await readResponse(response, 4096);
-      signal.throwIfAborted();
-      deadline.throwIfAborted();
-      return liveIpinfo(JSON.parse(text), ip);
+      return liveIpinfo(data, ip);
     } catch (error) {
       signal.throwIfAborted();
       if (!c.ipinfo) throw error;
@@ -145,6 +157,76 @@ async function ipinfoEvidence(
       ? "Local ranges · live unavailable"
       : "Local ranges";
   return data;
+}
+function liveEvidence(
+  response: unknown,
+  provider: "vt" | "abuse",
+  scope: string,
+): Evidence {
+  const unavailable = () => {
+    throw Error("Unavailable");
+  };
+  if (!response || typeof response !== "object") return unavailable();
+  const result = (response as Record<string, unknown>)[provider];
+  if (!result || typeof result !== "object" || Array.isArray(result))
+    return unavailable();
+  const d = result as Record<string, unknown>;
+  if (d.status === "limited") throw Error("Quota exceeded");
+  if (d.status === "unknown") throw Error("No report");
+  if (d.status !== "ok") return unavailable();
+  const count = (key: string, max = Number.MAX_SAFE_INTEGER) => {
+    const x = d[key];
+    if (typeof x !== "number" || !Number.isSafeInteger(x) || x < 0 || x > max)
+      return unavailable();
+    return x;
+  };
+  if (provider === "abuse") {
+    if (d.days !== 90) return unavailable();
+    return {
+      "Match scope": scope,
+      "Abuse confidence": count("score", 100) + "/100",
+      Reports: String(count("reports")),
+      "Report window": "90 days",
+    };
+  }
+  const total = count("total", 10000),
+    malicious = count("malicious"),
+    suspicious = count("suspicious");
+  if (!total || malicious + suspicious > total) return unavailable();
+  const data: Evidence = {
+    "Match scope": scope,
+    "Malicious engines": malicious + " / " + total,
+    "Suspicious engines": suspicious + " / " + total,
+  };
+  const date = d.date == null ? 0 : count("date", 253402300799);
+  if (date) data["Last analysis"] = new Date(date * 1000).toISOString();
+  return data;
+}
+function liveChecks(host: Row, c: Config, url: boolean): Plan[] {
+  const { type, value } = host;
+  const vt = c.vtLive;
+  const abuse = c.abuseLive && (type === "IPv4" || type === "IPv6");
+  const plans: Plan[] = [];
+  // Both cards share this analysis's request. Each reads only its own fields.
+  let pending: Promise<unknown> | undefined;
+  function add(provider: "vt" | "abuse", name: string) {
+    plans.push({
+      name,
+      status: "Loading",
+      get: async (signal) => {
+        const result = await (pending ??= workerRequest(
+          "reputation",
+          JSON.stringify({ type, value, vt, abuse }),
+          signal,
+        ));
+        signal.throwIfAborted();
+        return liveEvidence(result, provider, url ? "URL host only" : type);
+      },
+    });
+  }
+  if (vt) add("vt", "VirusTotal · live");
+  if (abuse) add("abuse", "AbuseIPDB · live");
+  return plans;
 }
 async function read(url: string, signal: AbortSignal) {
   const text = await readText(url, signal);
@@ -240,7 +322,7 @@ export function plan(row: Row, c: Config, full = false) {
     report("VirusTotal", undefined, "Unsupported SHA-512");
     return plans;
   }
-  if (/^(SHA|MD5)/.test(row.type)) {
+  if (["MD5", "SHA-1", "SHA-256"].includes(row.type)) {
     report("VirusTotal · file", vt + "file/" + v);
     if (c.hashLists) {
       check("ESET Research", "https://github.com/eset/malware-ioc", (signal) =>
@@ -256,7 +338,7 @@ export function plan(row: Row, c: Config, full = false) {
         v,
       "Known-file metadata · open JSON",
     );
-    return plans;
+    return plans.concat(liveChecks(host, c, false));
   }
   if (!eligible(row)) {
     report("External reports", undefined, "Ineligible address or name");
@@ -409,7 +491,7 @@ export function plan(row: Row, c: Config, full = false) {
         : undefined,
     });
   }
-  return plans;
+  return plans.concat(liveChecks(host, c, row.type === "URL"));
 }
 export async function lookup(
   p: Plan,
@@ -500,6 +582,12 @@ export function summary(row: Row, cards: Card[]) {
     "Snapshot retrieved",
     "Latest source observation",
     "as domain",
+    "Malicious engines",
+    "Suspicious engines",
+    "Abuse confidence",
+    "Reports",
+    "Report window",
+    "Last analysis",
   ];
   for (const card of results) {
     const facts = Object.entries(card.data!).filter(
@@ -515,7 +603,14 @@ export function summary(row: Row, cards: Card[]) {
       );
   }
   for (const card of cards.filter((x) =>
-    ["Unavailable", "Timeout", "No records"].includes(x.status),
+    [
+      "Unavailable",
+      "Timeout",
+      "No records",
+      "Quota exceeded",
+      "No report",
+      "Authentication failed",
+    ].includes(x.status),
   ))
     lines.push(card.name + " — " + card.status);
   for (const card of supplied) lines.push(card.name + " — " + card.status);
@@ -548,7 +643,12 @@ export function summary(row: Row, cards: Card[]) {
     )
   )
     lines.push("External lookup skipped for this address or name.");
-  else if (!supplied.length && !cards.some((x) => x.data?.["List check"]))
+  else if (
+    !supplied.length &&
+    !cards.some(
+      (x) => x.data?.["List check"] || (x.name.endsWith(" · live") && x.data),
+    )
+  )
     lines.push(
       cards.some((x) => x.name === "IPsum")
         ? "Blocklist evidence unavailable."
