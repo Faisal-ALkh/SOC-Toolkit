@@ -18,6 +18,57 @@ const continents: Record<string, string> = {
   OC: "Oceania",
   SA: "South America",
 };
+
+export function liveIpinfo(input: unknown, ip: string): Record<string, string> {
+  if (!input || typeof input !== "object" || Array.isArray(input))
+    throw Error("Invalid IPinfo response");
+  const d = input as Record<string, unknown>;
+  const field = (key: string, format?: RegExp) => {
+    const value = d[key];
+    if (value == null || value === "") return "";
+    if (
+      typeof value !== "string" ||
+      value.length > 256 ||
+      /[\p{Cc}\p{Cf}<>]|:\/\/|(?:token|password|key)\s*[:=]|bearer\s+/iu.test(
+        value,
+      ) ||
+      (format && !format.test(value))
+    )
+      throw Error("Invalid IPinfo field");
+    return value.trim();
+  };
+  const id = field("ip", /^[a-f\d:.]{2,45}$/i);
+  if (
+    Object.hasOwn(d, "error") ||
+    (!id.includes(":") && !ipaddr.IPv4.isValidFourPartDecimal(id)) ||
+    ipaddr.parse(id).toString() !== ip
+  )
+    throw Error("Mismatched IPinfo record");
+  const code = field("country_code", /^[A-Z]{2}$/);
+  const asn = field("asn", /^AS[1-9]\d{0,9}$/);
+  if ((!code && !asn) || Number(asn.slice(2)) > 4294967295)
+    throw Error("Invalid IPinfo record");
+  const continent = field("continent_code", /^(AF|AN|AS|EU|NA|OC|SA)$/);
+  const facts = {
+    "country code": code,
+    country: field("country") || code,
+    Flag:
+      code &&
+      String.fromCodePoint(
+        ...Array.from(code, (letter) => 127397 + letter.charCodeAt(0)),
+      ),
+    continent: field("continent") || continents[continent],
+    "continent code": continent,
+    asn,
+    "as name": field("as_name"),
+    "as domain": field("as_domain", /^[a-z\d.-]+$/i),
+    dataset:
+      "IPinfo Lite live · https://ipinfo.io/ · CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/",
+    Lookup: "Live",
+  };
+  return Object.fromEntries(Object.entries(facts).filter(([, v]) => v));
+}
+
 const decode = new TextDecoder("utf-8", { fatal: true });
 const limit = 64 * 1024 * 1024;
 // Reuse only the raw public dataset, never an address or its lookup result.

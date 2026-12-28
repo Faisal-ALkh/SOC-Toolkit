@@ -7,7 +7,7 @@
     "network-data": "node scripts/network-data.mjs && node scripts/reputation.mjs && node scripts/ipinfo.mjs && node scripts/domains.mjs && node scripts/hashes.mjs && node scripts/observations.mjs",
     "build": "tsc && vite build",
     "lint": "eslint src",
-    "test": "tsx --test tests/unit.ts tests/*.test.ts",
+    "test": "node --test backend/worker.test.mjs && tsx --test tests/unit.ts tests/*.test.ts",
     "e2e": "playwright test"
   },
   "dependencies": {

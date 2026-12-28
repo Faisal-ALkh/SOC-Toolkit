@@ -42,11 +42,11 @@ export function Settings({ c, patch }: Props) {
           Live lookups
         </h2>
         <p>
-          When you select Analyze, GeoJS can receive a public IP, Google can
-          receive an IP or hostname, and the registry can receive a domain. URL
-          paths and file hashes stay local.
+          Analyze can share public IPs with IPinfo through Cloudflare and with
+          GeoJS. Google can receive IPs or hostnames, and registries can receive
+          domains. URL paths and hashes stay local.
         </p>
-        {list(["geo", "dns", "rdap"])}
+        {list(["ipinfoLive", "geo", "dns", "rdap"])}
       </section>
     </>
   );

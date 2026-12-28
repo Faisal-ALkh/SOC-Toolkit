@@ -1,6 +1,6 @@
 import { geoInfo, reverseName, feedUrl, feedResult } from "./ipEvidence";
 import { snapshotUrl, snapshotResult } from "./reputation";
-import { ipinfoLookup } from "./ipinfo";
+import { ipinfoLookup, liveIpinfo } from "./ipinfo";
 import { domainEvidence } from "./domains";
 import { hashEvidence } from "./hashes";
 import { observation } from "./observations";
@@ -79,6 +79,9 @@ async function readText(url: string, signal: AbortSignal) {
     redirect: "error",
     mode: shared ? "same-origin" : "cors",
   });
+  return readResponse(r, shared ? 16000000 : 1000000);
+}
+async function readResponse(r: Response, maxLength: number) {
   if (!r.ok)
     throw Error(
       r.status === 429
@@ -97,12 +100,51 @@ async function readText(url: string, signal: AbortSignal) {
     const { value, done } = await reader.read();
     if (done) break;
     s += decoder.decode(value, { stream: true });
-    if (s.length > (shared ? 16000000 : 1000000)) {
+    if (s.length > maxLength) {
       await reader.cancel();
       throw Error("Unavailable");
     }
   }
   return s + decoder.decode();
+}
+async function ipinfoEvidence(
+  ip: string,
+  c: Config,
+  signal: AbortSignal,
+): Promise<Evidence> {
+  signal.throwIfAborted();
+  if (c.ipinfoLive) {
+    const deadline = AbortSignal.timeout(4000);
+    try {
+      const response = await fetch(
+        "https://soc-toolkit-backend.faisal-alkherayef.workers.dev/v1/ipinfo",
+        {
+          method: "POST",
+          headers: { "Content-Type": "text/plain" },
+          body: ip,
+          signal: AbortSignal.any([signal, deadline]),
+          mode: "cors",
+          credentials: "omit",
+          referrerPolicy: "no-referrer",
+          cache: "no-store",
+          redirect: "error",
+        },
+      );
+      const text = await readResponse(response, 4096);
+      signal.throwIfAborted();
+      deadline.throwIfAborted();
+      return liveIpinfo(JSON.parse(text), ip);
+    } catch (error) {
+      signal.throwIfAborted();
+      if (!c.ipinfo) throw error;
+    }
+  }
+  const data = await ipinfoLookup(ip, signal);
+  if (data.dataset)
+    data.Lookup = c.ipinfoLive
+      ? "Local ranges · live unavailable"
+      : "Local ranges";
+  return data;
 }
 async function read(url: string, signal: AbortSignal) {
   const text = await readText(url, signal);
@@ -257,12 +299,12 @@ export function plan(row: Row, c: Config, full = false) {
         status: "Loading",
         get: (signal) => network(v, signal),
       });
-    if (c.ipinfo)
+    if (c.ipinfoLive || c.ipinfo)
       plans.push({
         name: "IPinfo Lite",
         link: "https://ipinfo.io/",
         status: "Loading",
-        get: (signal) => ipinfoLookup(v, signal),
+        get: (signal) => ipinfoEvidence(v, c, signal),
       });
     if (c.ipsum && host.type === "IPv4") {
       plans.push({
@@ -397,6 +439,7 @@ export async function lookup(
       time: new Date().toISOString(),
       status:
         data["List check"] ||
+        data.Lookup ||
         (Object.keys(data).length ? "Retrieved" : "No records"),
     };
   } catch (e) {
@@ -405,11 +448,14 @@ export async function lookup(
       name,
       link,
       time: new Date().toISOString(),
-      status: timeout.aborted
-        ? "Timeout"
-        : ["Authentication failed", "Quota exceeded", "No report"].includes(msg)
-          ? msg
-          : "Unavailable",
+      status:
+        timeout.aborted || (e as Error).name === "TimeoutError"
+          ? "Timeout"
+          : ["Authentication failed", "Quota exceeded", "No report"].includes(
+                msg,
+              )
+            ? msg
+            : "Unavailable",
     };
   }
 }

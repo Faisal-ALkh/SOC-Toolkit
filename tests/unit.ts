@@ -456,7 +456,15 @@ test("Only legacy provider opt-outs survive a reload", () => {
   const c = sessionDefaults(
     '{"dns":false,"ipinfo":false,"theme":"Light","siem":"Elastic","count":4,"lite":true,"table":true,"columns":["unknown"]}',
   );
-  assert.deepEqual(c, { ...defaults, dns: false, ipinfo: false });
+  assert.deepEqual(c, {
+    ...defaults,
+    dns: false,
+    ipinfo: false,
+    ipinfoLive: false,
+  });
+  assert.equal(sessionDefaults('{"geo":false}').ipinfoLive, false);
+  assert.equal(sessionDefaults('{"ipinfoLive":false}').ipinfoLive, false);
+  assert.equal(sessionDefaults(null).ipinfoLive, true);
 });
 test("CSV protects formula-like cells and quotes data", () => {
   assert.equal(
@@ -513,6 +521,7 @@ test("A disabled source never schedules a request, public input requires explici
     urlLists: false,
     hashLists: false,
     ipinfo: false,
+    ipinfoLive: false,
     ipsum: false,
   };
   for (const value of [

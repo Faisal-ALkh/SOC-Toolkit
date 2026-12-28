@@ -25,6 +25,17 @@
 .intelEntry .row label {
   min-width: 150px;
 }
+.ipDisclosure {
+  display: block;
+  margin-top: 8px;
+  font-size: 13px;
+}
+.intelSources .finding a {
+  margin: 0;
+}
+.intelOverview > div {
+  overflow-wrap: anywhere;
+}
 .intelInput > details,
 .intelSummary > details,
 .intelSources details {

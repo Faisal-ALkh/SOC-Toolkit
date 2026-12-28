@@ -65,7 +65,7 @@ function Overview({ cards }: { cards: Card[] }) {
           <strong>
             {owner.data?.asn} {owner.data?.["as name"]}
           </strong>
-          <span>{owner.data?.range}</span>
+          <span>{owner.data?.range || owner.data?.["as domain"]}</span>
         </div>
       )}
       {geo && (
@@ -118,6 +118,7 @@ function Assessment({ result }: { result: ReturnType<typeof verdict> }) {
 }
 
 function Source({ card: x }: { card: Card }) {
+  const credit = x.name === "IPinfo Lite" && x.data?.dataset;
   const manual =
     !x.name.includes("supplied report") &&
     !x.time &&
@@ -140,6 +141,18 @@ function Source({ card: x }: { card: Card }) {
         <p className="accent">
           <Icon /> {x.status}
           {x.data?.Freshness ? " · Historical" : ""}
+          {credit && (
+            <>
+              {" · "}
+              <a
+                href="https://ipinfo.io/"
+                rel="noreferrer noopener"
+                target="_blank"
+              >
+                IP data by IPinfo
+              </a>
+            </>
+          )}
         </p>
       </div>
       {(x.data || x.time || x.link) && (
@@ -166,7 +179,7 @@ function Source({ card: x }: { card: Card }) {
             <p>No PTR record returned.</p>
           )}
           {x.data && <Facts data={x.data} />}
-          {x.link && (
+          {x.link && !credit && (
             <a href={x.link} rel="noreferrer noopener" target="_blank">
               {x.name === "DB-IP Lite"
                 ? "IP Geolocation by DB-IP"
@@ -341,6 +354,11 @@ export function Intel({
           ].includes(x.name) && x.link,
       );
   const checks = attached ? [] : cards.filter((x) => !links.includes(x));
+  const ipServices = [
+    c.ipinfoLive && "IPinfo via Cloudflare",
+    c.geo && "GeoJS",
+    c.dns && "Google DNS",
+  ].filter(Boolean);
   return (
     <>
       <section className="intelInput">
@@ -396,6 +414,12 @@ export function Intel({
             </button>
           </div>
         </div>
+        {!row && ipServices.length > 0 && (
+          <small className="ipDisclosure">
+            Analyze shares eligible public IPs with {ipServices.join(", ")}.{" "}
+            <a href="#settings">Manage live lookups</a>
+          </small>
+        )}
         {!row && /^h(?:tt|xx)ps?(?::|\[:\])/i.test(value.trim()) && (
           <p>
             {scope === "Domain only"

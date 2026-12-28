@@ -9,10 +9,13 @@ const card = (page: Page, name: string) =>
   page
     .locator("section")
     .filter({ has: page.getByRole("heading", { name, exact: true }) });
+const ipinfoURL = new URL(
+  "https://soc-toolkit-backend.faisal-alkherayef.workers.dev/v1/ipinfo",
+);
 const headers = {
   "access-control-allow-origin": "*",
   "access-control-allow-headers": "authorization",
-  "access-control-allow-methods": "GET, OPTIONS",
+  "access-control-allow-methods": "GET, POST, OPTIONS",
 };
 async function intercept(
   page: Page,
@@ -68,6 +71,8 @@ test("Typing, selecting an IOC from logs, private IPs, hashes and transfer to Sw
   await expect(page.locator(".intelVerdict h3")).toHaveText("Unknown");
   await analyze(page, "192.0.2.10");
   await expect(page.getByText("Special", { exact: true })).toBeVisible();
+  await analyze(page, "fd01::abcd");
+  await expect(page.getByText("Private", { exact: true })).toBeVisible();
   await analyze(page, "abc1".repeat(16));
   await expect(
     page.locator("dl div").filter({ hasText: "Digital signature" }),
@@ -218,6 +223,7 @@ test("No API key fields or prompts, even with old preferences or disabled source
   for (const label of [
     "Google Public DNS",
     "GeoJS location & ASN",
+    "IPinfo Lite live",
     "DB-IP Lite ranges",
     "IPinfo Lite ranges",
     "IPsum, CINS Army and Feodo Tracker",
@@ -240,7 +246,76 @@ test("No API key fields or prompts, even with old preferences or disabled source
   expect(calls).toHaveLength(0);
   await checkStorage(page);
 });
-test("Keyless IP shows independent attribution, blocklist evidence, PTR and quota status", async ({
+test("IPinfo live uses the Worker only after Analyze and avoids a range download", async ({
+  page,
+}) => {
+  const network: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/network/")) network.push(r.url());
+  });
+  const requests: {
+    method: string;
+    body: string | null;
+    headers: Record<string, string>;
+  }[] = [];
+  const calls = await intercept(page, async (r, url) => {
+    if (url.href !== ipinfoURL.href) return r.abort();
+    const req = r.request();
+    requests.push({
+      method: req.method(),
+      body: req.postData(),
+      headers: await req.allHeaders(),
+    });
+    return r.fulfill({
+      headers,
+      json: {
+        ip: "8.8.8.8",
+        asn: "AS15169",
+        as_name: "Live fixture network",
+        as_domain: "example.org",
+        country_code: "US",
+        country: "United States",
+        token: "ignore-this-value",
+      },
+    });
+  });
+  await page.goto("./#settings");
+  await expect(
+    page.getByLabel("IPinfo Lite live", { exact: true }),
+  ).toBeChecked();
+  for (const label of [
+    "Google Public DNS",
+    "GeoJS location & ASN",
+    "DB-IP Lite ranges",
+    "IPsum, CINS Army and Feodo Tracker",
+  ])
+    await page.getByLabel(label, { exact: true }).uncheck();
+  await page.goto("./#intelligence");
+  await field(page).fill("8[.]8[.]8[.]8");
+  expect(calls).toEqual([]);
+  await button(page, "Analyze").click();
+  const info = card(page, "IPinfo Lite");
+  await expect(info).toHaveCount(1);
+  await expect(info.locator(".accent")).toContainText("Live");
+  await expect(
+    info.getByRole("link", { name: "IP data by IPinfo" }),
+  ).toHaveAttribute("href", "https://ipinfo.io/");
+  await expect(info).toContainText("Live fixture network");
+  await expect(page.locator(".intelSummary")).toContainText("AS15169");
+  await expect(page.locator(".intelVerdict h3")).toHaveText("Unknown");
+  await expect(page.locator("body")).not.toContainText("ignore-this-value");
+  expect(calls.map((url) => url.href)).toEqual([ipinfoURL.href]);
+  expect(requests).toHaveLength(1);
+  expect(requests[0].method).toBe("POST");
+  expect(requests[0].body).toBe("8.8.8.8");
+  expect(requests[0].headers["content-type"]).toBe("text/plain");
+  expect(Object.keys(requests[0].headers).join(" ")).not.toMatch(
+    /authorization|cookie|referer|key|token/i,
+  );
+  expect(network).toEqual([]);
+  await checkStorage(page);
+});
+test("IPinfo falls back to local ranges while blocklist and PTR evidence stay independent", async ({
   page,
 }) => {
   const calls = await intercept(page, async (r, u) => {
@@ -317,6 +392,7 @@ test("Keyless IP shows independent attribution, blocklist evidence, PTR and quot
   expect(calls.map((x) => x.hostname).sort()).toEqual([
     "dns.google",
     "get.geojs.io",
+    ipinfoURL.hostname,
   ]);
   expect(feedLoads).toBe(1);
   await expect(page.locator(".intelVerdict h3")).toHaveText("Suspicious");
@@ -330,6 +406,9 @@ test("Keyless IP shows independent attribution, blocklist evidence, PTR and quot
   await expect(card(page, "IPinfo Lite")).toContainText("AS15169", {
     timeout: 30000,
   });
+  await expect(card(page, "IPinfo Lite")).toContainText(
+    "Local ranges · live unavailable",
+  );
   await expect(page.locator(".reportLinks a")).toHaveText([
     "VirusTotal",
     "IPinfo",

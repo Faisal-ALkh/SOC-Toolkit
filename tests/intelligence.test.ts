@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseReport } from "../src/Reports";
-import { plan } from "../src/providers";
+import { lookup, plan } from "../src/providers";
 import { classify } from "../src/ioc";
 import { defaults } from "../src/config";
 import { feedResult, geoInfo, reverseName } from "../src/ipEvidence";
@@ -130,6 +130,111 @@ test("GeoJS omits absent information and validates identity", () => {
   assert.equal(out.Flag, "🇸🇦");
   assert.equal(out.continent, "Asia");
   assert.equal(out["Accuracy radius"], "1000 km");
+});
+test("IPinfo sends only the canonical public IP and filters the Worker response", async (t) => {
+  const ip = "2001:4860:4860::8888";
+  const calls: Request[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string, o: RequestInit) => {
+    calls.push(new Request(url, o));
+    return Response.json({
+      ip,
+      asn: "AS15169",
+      as_name: "Example network",
+      as_domain: "example.org",
+      country_code: "US",
+      country: "United States",
+      continent_code: "NA",
+      continent: "North America",
+      token: "ignored-value",
+      status: "Malicious",
+    });
+  });
+  const sources = plan(
+    classify("[2001:4860:4860:0:0:0:0:8888]:443"),
+    defaults,
+  ).filter((item) => item.name === "IPinfo Lite");
+  assert.equal(sources.length, 1);
+  assert.equal(calls.length, 0);
+  const result = await lookup(sources[0], new AbortController());
+  assert.equal(calls.length, 1);
+  const [req] = calls;
+  assert.equal(
+    req.url,
+    "https://soc-toolkit-backend.faisal-alkherayef.workers.dev/v1/ipinfo",
+  );
+  assert.equal(req.method, "POST");
+  assert.equal(req.credentials, "omit");
+  assert.equal(req.referrerPolicy, "no-referrer");
+  assert.equal(req.redirect, "error");
+  assert.equal(req.cache, "no-store");
+  assert.deepEqual(Array.from(req.headers), [["content-type", "text/plain"]]);
+  assert.equal(await req.text(), ip);
+  assert.equal(result.status, "Live");
+  assert.equal(result.data?.asn, "AS15169");
+  assert.equal(result.data?.["as domain"], "example.org");
+  assert.equal(result.data?.["country code"], "US");
+  assert.doesNotMatch(JSON.stringify(result), /ignored-value|Malicious/);
+});
+test("IPinfo rejects mismatches, empty records and errors when ranges are disabled", async (t) => {
+  const ip = "8.8.8.8";
+  const source = plan(classify(ip), { ...defaults, ipinfo: false }).find(
+    (item) => item.name === "IPinfo Lite",
+  )!;
+  const replies = [
+    Response.json({ ip: "1.1.1.1", asn: "AS13335" }),
+    Response.json({ ip }),
+    Response.json(
+      { ip, country_code: "US", message: "untrusted" },
+      { status: 502 },
+    ),
+    Response.json({ ip, country_code: "US" }),
+  ];
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    calls.push(url);
+    return replies.shift();
+  });
+  for (let i = 0; i < 3; i++) {
+    const result = await lookup(source, new AbortController());
+    assert.equal(result.status, "Unavailable");
+    assert.equal(result.data, undefined);
+    assert.doesNotMatch(JSON.stringify(result), /untrusted|AS13335/);
+  }
+  const countryOnly = await lookup(source, new AbortController());
+  assert.equal(countryOnly.data?.["country code"], "US");
+  assert.equal(countryOnly.data?.asn, undefined);
+  assert.equal(calls.length, 4);
+  assert.ok(calls.every((url) => url.endsWith("/v1/ipinfo")));
+});
+test("Disabling live IPinfo limits requests to the site-hosted range file", async (t) => {
+  const source = plan(classify("8.8.8.8"), {
+    ...defaults,
+    ipinfoLive: false,
+  }).find((item) => item.name === "IPinfo Lite")!;
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    calls.push(url);
+    return new Response(null, { status: 503 });
+  });
+  const result = await lookup(source, new AbortController());
+  assert.equal(result.data, undefined);
+  assert.deepEqual(calls, ["/SOC-Toolkit/network/ipinfo4.bin"]);
+});
+test("Cancelling a live lookup never starts a range download", async (t) => {
+  const source = plan(classify("8.8.8.8"), defaults).find(
+    (item) => item.name === "IPinfo Lite",
+  )!;
+  const controller = new AbortController();
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    calls.push(url);
+    controller.abort();
+    throw controller.signal.reason;
+  });
+  const result = await lookup(source, controller);
+  assert.equal(result.data, undefined);
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /\/v1\/ipinfo$/);
 });
 test("Blocklist evidence matches whole addresses, shows date and rejects missing data", () => {
   const body =
