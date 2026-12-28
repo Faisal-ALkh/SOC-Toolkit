@@ -334,6 +334,25 @@ test("File checks do not invent signatures or file reports", () => {
   assert.match(unsupported[0].status, /Unsupported/);
   assert.ok(!unsupported.some((x) => x.link || x.get));
 });
+test("Country names and codes are compared against equivalent fields", () => {
+  const ip = classify("8.8.8.8");
+  const check = (data: Record<string, string>) =>
+    summary(ip, [
+      {
+        name: "IPinfo",
+        status: "Live",
+        data: { country: "United States", "country code": "US" },
+      },
+      { name: "GeoJS", status: "Retrieved", data },
+    ]);
+  assert.doesNotMatch(check({ country: "United States" }), /disagree/);
+  assert.doesNotMatch(
+    check({ country: "USA", "country code": "US" }),
+    /disagree/,
+  );
+  assert.match(check({ country: "Canada" }), /disagree on country/);
+  assert.match(check({ "country code": "CA" }), /disagree on country/);
+});
 test("IPv6 report links and source data keep provider attribution and uncertainty", () => {
   const v = "2001:4860:4860::8888";
   const ip = classify(v),
@@ -351,7 +370,7 @@ test("IPv6 report links and source data keep provider attribution and uncertaint
     [
       "GeoJS",
       "DB-IP Lite",
-      "IPinfo Lite",
+      "IPinfo",
       "Reverse DNS",
       "VirusTotal · live",
       "AbuseIPDB · live",

@@ -363,7 +363,7 @@ export function plan(row: Row, c: Config, full = false) {
   }
   if (host.type.startsWith("IP")) {
     report("VirusTotal", vt + "ip-address/" + v);
-    report("IPinfo", "https://ipinfo.io/" + v);
+    report("IPinfo · report", "https://ipinfo.io/" + v);
     report("AbuseIPDB", "https://www.abuseipdb.com/check/" + v);
     if (c.geo) {
       const url = "https://get.geojs.io/v1/ip/geo/" + v + ".json";
@@ -383,7 +383,7 @@ export function plan(row: Row, c: Config, full = false) {
       });
     if (c.ipinfoLive || c.ipinfo)
       plans.push({
-        name: "IPinfo Lite",
+        name: "IPinfo",
         link: "https://ipinfo.io/",
         status: "Loading",
         get: (signal) => ipinfoEvidence(v, c, signal),
@@ -501,7 +501,7 @@ export async function lookup(
   const timeout = AbortSignal.timeout(
     [
       "DB-IP Lite",
-      "IPinfo Lite",
+      "IPinfo",
       "IPsum",
       "CINS Army",
       "Feodo Tracker",
@@ -541,6 +541,14 @@ export async function lookup(
     };
   }
 }
+// Compare like fields. A country name alone cannot contradict a code alone.
+export function sameCountry(a: Evidence, b: Evidence) {
+  for (const key of ["country code", "country"]) {
+    if (a[key] && b[key]) return a[key].toUpperCase() === b[key].toUpperCase();
+  }
+  return undefined;
+}
+
 export function summary(row: Row, cards: Card[]) {
   const supplied = cards.filter((x) => x.name.includes("supplied report"));
   const lines = [
@@ -614,22 +622,26 @@ export function summary(row: Row, cards: Card[]) {
   ))
     lines.push(card.name + " — " + card.status);
   for (const card of supplied) lines.push(card.name + " — " + card.status);
-  for (const k of ["country", "city", "region", "asn"]) {
+  if (
+    results.some((x, i) =>
+      results
+        .slice(i + 1)
+        .some((other) => sameCountry(x.data!, other.data!) === false),
+    )
+  )
+    lines.push(
+      "Sources disagree on country. Network registration can differ from geolocation.",
+    );
+  for (const k of ["city", "region", "asn"]) {
     const unique = new Set(
       results
-        .map((x) =>
-          k === "country"
-            ? x.data!["country code"] || x.data!.country
-            : x.data![k],
-        )
+        .map((x) => x.data![k])
         .filter(Boolean)
         .map((x) => x.toLowerCase()),
     );
     if (unique.size > 1)
       lines.push(
-        k === "country"
-          ? "Sources disagree on country. Network registration can differ from geolocation."
-          : "Sources disagree on " + k + ". Review each source separately.",
+        "Sources disagree on " + k + ". Review each source separately.",
       );
   }
   if (cards.some((x) => x.status === "Loading"))

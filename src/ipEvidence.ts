@@ -58,12 +58,6 @@ export function geoInfo(d: Record<string, unknown>, address: string): Evidence {
   const asn = Number(d.asn);
   if (Number.isSafeInteger(asn) && asn > 0 && asn !== 64512 && asn < 4294967295)
     out.asn = "AS" + asn;
-  if (
-    d.accuracy &&
-    Number.isFinite(Number(d.accuracy)) &&
-    Number(d.accuracy) > 0
-  )
-    out["Accuracy radius"] = Number(d.accuracy) + " km";
   return out;
 }
 export function feedResult(

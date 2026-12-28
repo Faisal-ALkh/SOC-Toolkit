@@ -14,7 +14,6 @@ import {
   Moon,
   Trash2,
   ChevronRight,
-  Keyboard,
   Command,
 } from "lucide-react";
 import { defaults, sessionDefaults, type Config } from "./config";
@@ -71,6 +70,43 @@ const pages = [
       "A browser toolkit for security operations, incident response and threat hunting.",
   },
 ];
+function ToolArt({ id }: { id: string }) {
+  return (
+    <svg
+      aria-hidden="true"
+      className="toolArt"
+      viewBox="0 0 192 84"
+      fill="none"
+      stroke="currentColor"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    >
+      {id === "sweep" ? (
+        <>
+          <path d="M10 17h38m9 0h42m9 0h32M0 34h23m9 0h31m10 0h70m8 0h38M16 51h62m10 0h22m10 0h60M6 68h27m9 0h56m10 0h54" />
+          <path className="trace" d="M109 5v74m-36-45h36M88 51h21" />
+        </>
+      ) : id === "intelligence" ? (
+        <>
+          <path d="M4 15h52l29 28h35l24-24h46M9 70h33l26-27h17l28-28h25M85 43l25 26h42l39-39M120 43h34l34 33" />
+          <g className="trace">
+            <circle cx="85" cy="43" r="7" />
+            <circle cx="144" cy="19" r="4" />
+            <circle cx="152" cy="69" r="4" />
+          </g>
+        </>
+      ) : (
+        <>
+          <path d="M1 19h50l21 23h54l23 23h48M20 65h31l21-23H0m126 0 23-23h48M90 8v68m19-68v68" />
+          <g className="trace">
+            <rect x="80" y="24" width="39" height="36" rx="6" />
+            <path d="m95 36-6 6 6 6m9-12 6 6-6 6" />
+          </g>
+        </>
+      )}
+    </svg>
+  );
+}
 const route = () =>
   Math.max(
     0,
@@ -96,6 +132,7 @@ function App() {
     [seed, setSeed] = useState(""),
     [keys, setKeys] = useState([0, 0, 0, 0, 0, 0]);
   const p = pages[page],
+    PageIcon = p.icon,
     light = c.theme === "Light";
   function dismissMenu() {
     menu(false);
@@ -199,6 +236,7 @@ function App() {
       <a
         key={i}
         href={"#" + item.id}
+        data-tool={item.id}
         title={item.title}
         aria-label={item.title}
         aria-current={page === i ? "page" : undefined}
@@ -216,6 +254,7 @@ function App() {
   return (
     <div
       spellCheck={false}
+      data-page={p.id}
       className={
         "app " +
         (light ? "light " : "") +
@@ -313,44 +352,44 @@ function App() {
         </header>
         <main id="content">
           <div className="heading">
+            {page !== 0 && <PageIcon aria-hidden="true" />}
             <h1 tabIndex={-1}>{p.title}</h1>
             <p>{p.description}</p>
           </div>
           {page === 0 && (
-            <>
-              <div className="cards">
-                {pages
-                  .slice(1, 4)
-                  .map(({ id, title, description, icon: Icon, tags }, i) => (
-                    <a className={"tool t" + i} href={"#" + id} key={id}>
-                      <div className="art">
-                        <Icon />
-                        <ArrowUpRight />
-                      </div>
-                      <h2>{title}</h2>
-                      <p>{description}</p>
-                      <div className="tags">
-                        {tags?.map((tag) => (
-                          <span key={tag}>{tag}</span>
-                        ))}
-                      </div>
-                    </a>
-                  ))}
-              </div>
-              <section className="shortcuts">
-                <h2>
-                  <Keyboard /> Keyboard shortcuts
-                </h2>
-                {pages.slice(1, 4).map((x, i) => (
-                  <a key={i} href={"#" + x.id}>
-                    <x.icon />
-                    {x.title}
-                    <div className="grow" />
-                    <kbd>Alt</kbd> + <kbd>{i + 1}</kbd>
+            <div className="cards">
+              {pages
+                .slice(1, 4)
+                .map(({ id, title, description, icon: Icon, tags }, i) => (
+                  <a
+                    className="tool"
+                    data-tool={id}
+                    href={"#" + id}
+                    key={id}
+                    aria-keyshortcuts={"Alt+" + (i + 1)}
+                  >
+                    <div className="art">
+                      <Icon />
+                      <ToolArt id={id} />
+                    </div>
+                    <h2>{title}</h2>
+                    <p>{description}</p>
+                    <div className="tags">
+                      {tags?.map((tag) => (
+                        <span key={tag}>{tag}</span>
+                      ))}
+                    </div>
+                    <div className="toolFooter">
+                      <span>
+                        Open tool <ArrowUpRight />
+                      </span>
+                      <span>
+                        <kbd>Alt</kbd> + <kbd>{i + 1}</kbd>
+                      </span>
+                    </div>
                   </a>
                 ))}
-              </section>
-            </>
+            </div>
           )}
           <div hidden={page !== 1}>
             <Sweep

@@ -4,6 +4,7 @@ import {
   Search,
   ExternalLink,
   Layers,
+  ChevronDown,
   MapPin,
   Network,
   ShieldAlert,
@@ -21,6 +22,7 @@ import {
   lookup,
   defang,
   summary,
+  sameCountry,
   inspect,
   type Evidence,
   type Card,
@@ -48,7 +50,7 @@ const reportLabels: Record<string, string> = {
   "VirusTotal · domain": "VirusTotal",
   "VirusTotal · URL": "VirusTotal search",
   AbuseIPDB: "AbuseIPDB",
-  IPinfo: "IPinfo",
+  "IPinfo · report": "IPinfo",
   "CIRCL hashlookup": "CIRCL hashlookup",
 };
 
@@ -75,16 +77,19 @@ function Overview({
   reports: Map<string, string>;
 }) {
   const get = (name: string) => cards.find((x) => x.name === name);
-  const location = [get("GeoJS"), get("IPinfo Lite"), get("DB-IP Lite")].find(
-    (x) => x?.data?.country,
-  );
-  const owner = [get("IPinfo Lite"), get("DB-IP Lite"), get("GeoJS")].find(
-    (x) => x?.data?.asn,
-  );
-  const geo = location?.data;
-
-  const ipNetwork = owner?.name === "IPinfo Lite";
-  const ipLocation = !ipNetwork && location?.name === "IPinfo Lite";
+  const ipinfo = get("IPinfo");
+  const geo = get("GeoJS");
+  const db = get("DB-IP Lite");
+  const country = [ipinfo, geo, db].find((x) => x?.data?.country);
+  const owner = [ipinfo, db, geo].find((x) => x?.data?.asn);
+  const locality =
+    country?.data && geo?.data && sameCountry(country.data, geo.data)
+      ? [geo.data.city, geo.data.region]
+          .filter((value, index, all) => value && all.indexOf(value) === index)
+          .join(", ")
+      : "";
+  const ipNetwork = owner?.name === "IPinfo";
+  const ipLocation = !ipNetwork && country?.name === "IPinfo";
   const live = cards
     .filter((x) => x.name.endsWith(" · live"))
     .map((card) => ({
@@ -97,7 +102,7 @@ function Overview({
       return !live.some((x) => x.name === "VirusTotal");
     return !live.some((x) => x.name === name);
   });
-  if (!owner && !geo && !live.length && !standalone.length) return null;
+  if (!owner && !country && !live.length && !standalone.length) return null;
   return (
     <div className="intelOverview" aria-live="polite">
       {live.map(({ name, data, status }) => (
@@ -139,7 +144,7 @@ function Overview({
       {owner && (
         <div>
           <small>
-            <Network /> Network ·{" "}
+            <Network aria-hidden /> Network ·{" "}
             <ProviderLink
               label={owner.name}
               href={ipNetwork ? reports.get("IPinfo") : undefined}
@@ -151,30 +156,26 @@ function Overview({
           <span>{owner.data?.range || owner.data?.["as domain"]}</span>
         </div>
       )}
-      {geo && (
-        <div>
+      {country?.data && (
+        <div className="intelCountry">
           <small>
-            <MapPin /> Estimated location ·{" "}
-            {ipLocation ? (
-              <ProviderLink label="IPinfo Lite" href={reports.get("IPinfo")} />
-            ) : (
-              location?.name
-            )}
+            <MapPin aria-hidden /> Country ·{" "}
+            <ProviderLink
+              label={country.name}
+              href={ipLocation ? reports.get("IPinfo") : undefined}
+            />
           </small>
           <strong>
-            {geo.Flag}{" "}
-            {[geo.city, geo.region !== geo.city ? geo.region : "", geo.country]
-              .filter(Boolean)
-              .join(", ")}
+            <span aria-hidden>{country.data.Flag}</span> {country.data.country}
           </strong>
-          <span>
-            {[
-              geo.continent,
-              geo["Accuracy radius"] && geo["Accuracy radius"] + " radius",
-            ]
-              .filter(Boolean)
-              .join(" · ")}
-          </span>
+          {locality ? (
+            <span>
+              <span className="sr-only">Estimated city or region </span>
+              {locality} · GeoJS
+            </span>
+          ) : (
+            country.data.continent && <span>{country.data.continent}</span>
+          )}
         </div>
       )}
       {standalone.length > 0 && (
@@ -213,7 +214,7 @@ function Assessment({ result }: { result: ReturnType<typeof verdict> }) {
 }
 
 function Source({ card: x, report }: { card: Card; report?: string }) {
-  const credit = x.name === "IPinfo Lite" && x.data?.dataset;
+  const credit = x.name === "IPinfo" && x.data?.dataset;
   const manual =
     !x.name.includes("supplied report") &&
     !x.time &&
@@ -594,24 +595,24 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
             </div>
           )}
           {checks.length > 0 && (
-            <>
-              <h2>
-                <Layers /> Sources
-              </h2>
+            <details className="intelSourcePanel" key={row.value}>
+              <summary>
+                <Layers aria-hidden /> Sources
+                <span aria-hidden>{checks.length}</span>
+                <ChevronDown aria-hidden />
+              </summary>
               <div className="sources intelSources">
                 {checks.map((x) => (
                   <Source
                     key={x.name}
                     card={x}
                     report={
-                      x.name === "IPinfo Lite"
-                        ? reports.get("IPinfo")
-                        : undefined
+                      x.name === "IPinfo" ? reports.get("IPinfo") : undefined
                     }
                   />
                 ))}
               </div>
-            </>
+            </details>
           )}
         </>
       )}

@@ -78,6 +78,12 @@ async function analyze(page: Page, s: string) {
   await field(page).fill(s);
   await button(page, "Analyze").click();
 }
+async function openSources(page: Page) {
+  const toggle = page.locator(".intelSourcePanel > summary");
+  await expect(toggle).toBeVisible();
+  if (!(await page.locator(".intelSources").isVisible())) await toggle.click();
+  await expect(page.locator(".intelSources")).toBeVisible();
+}
 async function checkStorage(page: Page) {
   const state = await page.evaluate(async () => ({
     local: { ...localStorage },
@@ -130,6 +136,7 @@ test("Private and unsupported indicators omit report links and disabled hash che
     "https://hashlookup.circl.lu/lookup/sha256/" + "abc1".repeat(16),
   );
   await analyze(page, "ef01".repeat(32));
+  await openSources(page);
   await expect(card(page, "VirusTotal")).toContainText(/Unsupported/);
   await expect(page.locator('a[target="_blank"]')).toHaveCount(0);
   await checkCompactResults(page);
@@ -229,6 +236,7 @@ test("One Analyze click requests domain evidence in parallel, keeps secrets loca
   expect(calls).toHaveLength(0);
   await button(page, "Analyze").click();
   try {
+    await openSources(page);
     await expect(card(page, "Google Public DNS")).toContainText("192.0.2.19");
     await expect(card(page, "Registry RDAP")).toContainText("Loading");
     await expect.poll(() => calls.length).toBe(7);
@@ -296,9 +304,11 @@ test("A failed request preserves registration and stale responses cannot replace
   await page.goto("./#intelligence");
   await analyze(page, "example.org");
   try {
+    await openSources(page);
     await expect.poll(() => calls.length).toBe(7);
     await expect(card(page, "Google Public DNS")).toContainText("Unavailable");
     await analyze(page, "example.com");
+    await openSources(page);
     await expect(card(page, "Registry RDAP")).toContainText("current fixture");
     await expect(card(page, "Google Public DNS")).toContainText("Unavailable");
   } finally {
@@ -325,16 +335,16 @@ test("No API key fields or prompts, even with old preferences or disabled source
   ).not.toBeChecked();
   await expect(page.locator('input[type="password"]')).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText(
-    /API key|IPinfo Lite token|token required/i,
+    /API key|IPinfo token|token required/i,
   );
   for (const label of [
     "Google Public DNS",
     "GeoJS location & ASN",
-    "IPinfo Lite live",
+    "IPinfo live",
     "VirusTotal live",
     "AbuseIPDB live",
     "DB-IP Lite ranges",
-    "IPinfo Lite ranges",
+    "IPinfo ranges",
     "IPsum, CINS Army and Feodo Tracker",
   ])
     await page.getByLabel(label, { exact: true }).uncheck();
@@ -349,7 +359,7 @@ test("No API key fields or prompts, even with old preferences or disabled source
   await ipLinks(page, "8.8.8.8");
   await checkCompactResults(page);
   await expect(page.locator("body")).not.toContainText(
-    /API key|IPinfo Lite token|token required/i,
+    /API key|IPinfo token|token required/i,
   );
   await button(page, "Clear All").click();
   await expect(field(page)).toHaveValue("");
@@ -390,9 +400,7 @@ test("IPinfo live uses the Worker only after Analyze and avoids a range download
     });
   });
   await page.goto("./#settings");
-  await expect(
-    page.getByLabel("IPinfo Lite live", { exact: true }),
-  ).toBeChecked();
+  await expect(page.getByLabel("IPinfo live", { exact: true })).toBeChecked();
   for (const label of [
     "Google Public DNS",
     "GeoJS location & ASN",
@@ -406,7 +414,13 @@ test("IPinfo live uses the Worker only after Analyze and avoids a range download
   await field(page).fill("8[.]8[.]8[.]8");
   expect(calls).toEqual([]);
   await button(page, "Analyze").click();
-  const info = card(page, "IPinfo Lite");
+  await expect(page.locator(".intelCountry")).toContainText("United States");
+  await expect(page.locator(".intelCountry small")).toContainText(
+    "Country · IPinfo",
+  );
+  await expect(page.locator(".intelSources")).toBeHidden();
+  await openSources(page);
+  const info = card(page, "IPinfo");
   await expect(info).toHaveCount(1);
   await inlineLink(info.locator("h3"), "https://ipinfo.io/8.8.8.8");
   await expect(info.locator(".accent")).toContainText("Live");
@@ -431,6 +445,77 @@ test("IPinfo live uses the Worker only after Analyze and avoids a range download
   );
   expect(network).toEqual([]);
   await checkStorage(page);
+});
+test("IPinfo country and GeoJS locality are attributed independently, with keyboard-accessible sources", async ({
+  page,
+}) => {
+  let country = "US";
+  await intercept(page, async (r, u) => {
+    if (u.href === ipinfoURL.href)
+      return country
+        ? r.fulfill({
+            headers,
+            json: {
+              ip: r.request().postData(),
+              country_code: country,
+              country: country === "US" ? "United States" : "Canada",
+            },
+          })
+        : r.abort();
+    if (u.hostname === "get.geojs.io")
+      return r.fulfill({
+        headers,
+        json: {
+          ip: u.pathname.split("/").at(-1)!.replace(".json", ""),
+          country_code: "US",
+          country: "United States of America",
+          city: "Mountain View",
+          region: "California",
+          accuracy: 25,
+        },
+      });
+    return r.abort();
+  });
+  await page.goto("./#settings");
+  for (const label of [
+    "IPinfo ranges",
+    "DB-IP Lite ranges",
+    "IPsum, CINS Army and Feodo Tracker",
+    "Google Public DNS",
+    "VirusTotal live",
+    "AbuseIPDB live",
+  ])
+    await page.getByLabel(label, { exact: true }).uncheck();
+  await page.goto("./#intelligence");
+  await analyze(page, "8.8.8.8");
+  const location = page.locator(".intelCountry");
+  await expect(location.locator("small")).toContainText("Country · IPinfo");
+  await expect(location.locator("strong")).toHaveText(/United States$/);
+  await expect(location).toContainText("Mountain View, California · GeoJS");
+  await inlineLink(location, "https://ipinfo.io/8.8.8.8");
+  const panel = page.locator(".intelSources");
+  const toggle = page.locator(".intelSourcePanel > summary");
+  await expect(toggle).toBeVisible();
+  await expect(panel).toBeHidden();
+  await toggle.press("Enter");
+  await expect(panel).toBeVisible();
+  await card(page, "GeoJS").locator("summary").click();
+  await expect(page.locator("body")).not.toContainText(/radius|IPinfo Lite/i);
+  await toggle.press("Space");
+  await expect(panel).toBeHidden();
+  await toggle.press("Enter");
+  country = "CA";
+  await analyze(page, "8.8.4.4");
+  await expect(location).toContainText("Canada");
+  await expect(page.locator(".intelSummary")).toContainText(
+    "Sources disagree on country",
+  );
+  await expect(location).not.toContainText(/Mountain View|California/);
+  await expect(panel).toBeHidden();
+  country = "";
+  await analyze(page, "1.1.1.1");
+  await expect(location.locator("small")).toContainText("Country · GeoJS");
+  await expect(location).toContainText("Mountain View, California");
 });
 test("Reputation checks disclose public sharing, wait for Analyze or Enter and send only the selected IOC", async ({
   page,
@@ -466,8 +551,8 @@ test("Reputation checks disclose public sharing, wait for Analyze or Enter and s
     "Google Public DNS",
     "Registry RDAP",
     "GeoJS location & ASN",
-    "IPinfo Lite live",
-    "IPinfo Lite ranges",
+    "IPinfo live",
+    "IPinfo ranges",
     "DB-IP Lite ranges",
     "IPsum, CINS Army and Feodo Tracker",
     "File hash lists",
@@ -509,7 +594,9 @@ test("Reputation checks disclose public sharing, wait for Analyze or Enter and s
   await expect(summary).toContainText("23 reports");
   await expect(verdict).toHaveText("Suspicious");
   await inlineLink(
-    page.locator(".intelOverview > div").filter({ hasText: "1 / 90 malicious" }),
+    page
+      .locator(".intelOverview > div")
+      .filter({ hasText: "1 / 90 malicious" }),
     "https://www.virustotal.com/gui/ip-address/1.1.1.1",
   );
   await inlineLink(
@@ -612,6 +699,7 @@ test("IPinfo falls back to local ranges while blocklist and PTR evidence stay in
   await field(page).fill("8.8.8.8");
   expect(calls).toHaveLength(0);
   await button(page, "Analyze").click();
+  await openSources(page);
   await expect(card(page, "GeoJS")).toContainText("Fixture ASN");
   await expect(card(page, "IPsum")).toContainText(
     "Listed by 2 contributing blocklists",
@@ -638,15 +726,19 @@ test("IPinfo falls back to local ranges while blocklist and PTR evidence stay in
   );
   await expect(card(page, "Feodo Tracker")).toContainText("2020-01-10");
   expect(snapshots).toBe(1);
-  await expect(card(page, "IPinfo Lite")).toContainText("AS15169", {
+  await expect(card(page, "IPinfo")).toContainText("AS15169", {
     timeout: 30000,
   });
-  await expect(card(page, "IPinfo Lite")).toContainText(
+  await expect(card(page, "IPinfo")).toContainText(
     "Local ranges · live unavailable",
   );
+  await expect(page.locator(".intelCountry small")).toContainText(
+    "Country · IPinfo",
+  );
+  await expect(page.locator(".intelCountry")).not.toContainText("Example city");
   await ipLinks(page, "8.8.8.8");
   await expect(page.locator("body")).not.toContainText(
-    /API key|IPinfo Lite token|token required/i,
+    /API key|IPinfo token|token required/i,
   );
   await checkStorage(page);
 });
@@ -703,7 +795,7 @@ test("Mobile results keep provider links inline and omit uploads, exports and tr
   for (const label of [
     "Google Public DNS",
     "GeoJS location & ASN",
-    "IPinfo Lite live",
+    "IPinfo live",
     "VirusTotal live",
     "AbuseIPDB live",
   ])
@@ -778,6 +870,7 @@ test("Full address and domain list results are separate even when one list fails
   await field(page).fill(url);
   expect(paths).toEqual([]);
   await button(page, "Analyze").click();
+  await openSources(page);
   await expect(card(page, "HaGeZi TIF Mini")).toContainText(/Source date/i, {
     timeout: 30000,
   });
@@ -789,11 +882,18 @@ test("Full address and domain list results are separate even when one list fails
     .getByLabel("URL scope", { exact: true })
     .selectOption("Full public URL");
   await button(page, "Analyze").click();
+  await openSources(page);
   await expect(card(page, "Phishing.Database")).toContainText(
     "Exact URL listed for phishing",
   );
-  await inlineLink(page.locator(".intelSummary"), "https://www.virustotal.com/gui/domain/example.org");
-  await inlineLink(page.locator(".intelSummary"), "https://www.virustotal.com/gui/home/search");
+  await inlineLink(
+    page.locator(".intelSummary"),
+    "https://www.virustotal.com/gui/domain/example.org",
+  );
+  await inlineLink(
+    page.locator(".intelSummary"),
+    "https://www.virustotal.com/gui/home/search",
+  );
   await expect(card(page, "TweetFeed · URL")).toContainText("Unavailable");
   await expect(page.locator(".finding.listed")).toHaveCount(1);
   await expect(page.locator(".intelVerdict h3")).toHaveText("Malicious");
@@ -805,13 +905,16 @@ test("Full address and domain list results are separate even when one list fails
     .getByLabel("URL scope", { exact: true })
     .selectOption("Full public URL");
   await button(page, "Analyze").click();
+  await openSources(page);
   await expect(card(page, "Phishing.Database")).toContainText("No match");
   await analyze(page, "ab12".repeat(10));
+  await openSources(page);
   await expect(card(page, "ESET Research")).toContainText("SHA-1", {
     timeout: 30000,
   });
   await expect(card(page, "TweetFeed · file")).toHaveCount(0);
   await analyze(page, "ff12".repeat(8));
+  await openSources(page);
   await expect(card(page, "TweetFeed · file")).toContainText(/Source date/i, {
     timeout: 30000,
   });

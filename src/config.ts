@@ -20,7 +20,7 @@ export const fields: Record<string, string> = {
 };
 
 export const sources = {
-  ipinfo: "IPinfo Lite ranges",
+  ipinfo: "IPinfo ranges",
   database: "DB-IP Lite ranges",
   ipsum: "IPsum, CINS Army and Feodo Tracker",
   domainLists: "Domain lists",
@@ -28,7 +28,7 @@ export const sources = {
   hashLists: "File hash lists",
   vtLive: "VirusTotal live",
   abuseLive: "AbuseIPDB live",
-  ipinfoLive: "IPinfo Lite live",
+  ipinfoLive: "IPinfo live",
   geo: "GeoJS location & ASN",
   dns: "Google Public DNS",
   rdap: "Registry RDAP",

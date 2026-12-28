@@ -18,9 +18,7 @@ type Detail = {
   history?: Facts[];
 };
 function invalid(): never {
-  throw Error(
-    "Expected a VirusTotal v3, AbuseIPDB v2 check or IPinfo Lite/legacy report.",
-  );
+  throw Error("Expected a VirusTotal v3, AbuseIPDB v2 check or IPinfo report.");
 }
 function object(v: unknown): Obj {
   return typeof v === "object" && v !== null && !Array.isArray(v)

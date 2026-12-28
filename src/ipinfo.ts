@@ -63,7 +63,7 @@ export function liveIpinfo(input: unknown, ip: string): Record<string, string> {
     "as name": field("as_name"),
     "as domain": field("as_domain", /^[a-z\d.-]+$/i),
     dataset:
-      "IPinfo Lite live · https://ipinfo.io/ · CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/",
+      "IPinfo live · https://ipinfo.io/ · CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/",
     Lookup: "Live",
   };
   return Object.fromEntries(Object.entries(facts).filter(([, v]) => v));
@@ -86,7 +86,7 @@ async function load(size: number, signal: AbortSignal): Promise<Index> {
     redirect: "error",
     referrerPolicy: "no-referrer",
   });
-  if (r.status !== 200 || !r.body) throw Error("IPinfo Lite unavailable");
+  if (r.status !== 200 || !r.body) throw Error("IPinfo unavailable");
   let received = 0;
   const stream = r.body
     .pipeThrough(new DecompressionStream("gzip"), { signal })
@@ -197,7 +197,7 @@ export async function ipinfoLookup(
     continent: continents[continent],
     range: ipaddr.fromByteArray(base).toString() + "/" + prefix,
     dataset:
-      "IPinfo Lite " +
+      "IPinfo " +
       date +
       " · https://ipinfo.io/ · https://github.com/Alice39s/ipinfo-csv-lite · CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/ · CSV converted to a compressed CIDR index",
   };

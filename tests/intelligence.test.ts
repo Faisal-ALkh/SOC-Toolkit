@@ -100,7 +100,7 @@ test("Public IP plans work without keys, protect sensitive inputs and limit disc
     [
       "GeoJS",
       "DB-IP Lite",
-      "IPinfo Lite",
+      "IPinfo",
       "IPsum",
       "CINS Army",
       "Feodo Tracker",
@@ -257,7 +257,7 @@ test("GeoJS omits absent information and validates identity", () => {
   assert.equal(out.city, undefined);
   assert.equal(out.Flag, "🇸🇦");
   assert.equal(out.continent, "Asia");
-  assert.equal(out["Accuracy radius"], "1000 km");
+  assert.ok(!("Accuracy radius" in out));
 });
 test("IPinfo sends only the canonical public IP and filters the Worker response", async (t) => {
   const ip = "2001:4860:4860::8888";
@@ -280,7 +280,7 @@ test("IPinfo sends only the canonical public IP and filters the Worker response"
   const sources = plan(
     classify("[2001:4860:4860:0:0:0:0:8888]:443"),
     defaults,
-  ).filter((item) => item.name === "IPinfo Lite");
+  ).filter((item) => item.name === "IPinfo");
   assert.equal(sources.length, 1);
   assert.equal(calls.length, 0);
   const result = await lookup(sources[0], new AbortController());
@@ -306,7 +306,7 @@ test("IPinfo sends only the canonical public IP and filters the Worker response"
 test("IPinfo rejects mismatches, empty records and errors when ranges are disabled", async (t) => {
   const ip = "8.8.8.8";
   const source = plan(classify(ip), { ...defaults, ipinfo: false }).find(
-    (item) => item.name === "IPinfo Lite",
+    (item) => item.name === "IPinfo",
   )!;
   const replies = [
     Response.json({ ip: "1.1.1.1", asn: "AS13335" }),
@@ -338,7 +338,7 @@ test("Disabling live IPinfo limits requests to the site-hosted range file", asyn
   const source = plan(classify("8.8.8.8"), {
     ...defaults,
     ipinfoLive: false,
-  }).find((item) => item.name === "IPinfo Lite")!;
+  }).find((item) => item.name === "IPinfo")!;
   const calls: string[] = [];
   t.mock.method(globalThis, "fetch", async (url: string) => {
     calls.push(url);
@@ -350,7 +350,7 @@ test("Disabling live IPinfo limits requests to the site-hosted range file", asyn
 });
 test("Cancelling a live lookup never starts a range download", async (t) => {
   const source = plan(classify("8.8.8.8"), defaults).find(
-    (item) => item.name === "IPinfo Lite",
+    (item) => item.name === "IPinfo",
   )!;
   const controller = new AbortController();
   const calls: string[] = [];
