@@ -487,6 +487,7 @@ test("Only legacy provider opt-outs survive a reload", () => {
     ipinfo: false,
     ipinfoLive: false,
     vtLive: false,
+    circlLive: false,
     abuseLive: false,
   });
   assert.equal(sessionDefaults('{"geo":false}').ipinfoLive, false);
@@ -494,6 +495,11 @@ test("Only legacy provider opt-outs survive a reload", () => {
   assert.equal(sessionDefaults(null).ipinfoLive, true);
   assert.equal(sessionDefaults('{"dns":false}').vtLive, false);
   assert.equal(sessionDefaults('{"hashLists":false}').vtLive, false);
+  for (const key of ["vtLive", "hashLists", "circlLive", "circl", "vt"])
+    assert.equal(
+      sessionDefaults(JSON.stringify({ [key]: false })).circlLive,
+      false,
+    );
   assert.equal(sessionDefaults('{"ipsum":false}').abuseLive, false);
 });
 test("Malformed settings cannot override controls", () => {
@@ -544,6 +550,7 @@ test("A disabled source never schedules a request, public input requires explici
     domainLists: false,
     urlLists: false,
     hashLists: false,
+    circlLive: false,
     ipinfo: false,
     ipinfoLive: false,
     vtLive: false,
@@ -554,6 +561,7 @@ test("A disabled source never schedules a request, public input requires explici
     "8.8.8.8",
     "www.example.org",
     "https://www.example.org/About",
+    "ab12".repeat(16),
   ]) {
     const plans = plan(classify(value), c);
     assert.ok(!plans.some((p) => p.get));

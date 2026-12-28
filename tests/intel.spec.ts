@@ -19,6 +19,7 @@ const ipinfoURL = new URL(
   "https://soc-toolkit-backend.faisal-alkherayef.workers.dev/v1/ipinfo",
 );
 const reputationURL = new URL("/v1/reputation", ipinfoURL);
+const circlURL = new URL("/v1/circl", ipinfoURL);
 async function inlineLink(area: Locator, href: string) {
   const link = area.locator('a.providerLink[href="' + href + '"]');
   await expect(link).toBeVisible();
@@ -110,6 +111,7 @@ test("Private and unsupported indicators omit report links and disabled hash che
   const calls = await intercept(page);
   await page.goto("./#settings");
   await page.getByLabel("VirusTotal live", { exact: true }).uncheck();
+  await page.getByLabel("CIRCL hashlookup", { exact: true }).uncheck();
   await page.goto("./#intelligence");
   await field(page).fill("www.example.org");
   await button(page, "Analyze").hover();
@@ -131,10 +133,7 @@ test("Private and unsupported indicators omit report links and disabled hash che
     page.locator(".intelSummary"),
     "https://www.virustotal.com/gui/file/" + "abc1".repeat(16),
   );
-  await inlineLink(
-    page.locator(".intelSummary"),
-    "https://hashlookup.circl.lu/lookup/sha256/" + "abc1".repeat(16),
-  );
+  await expect(page.locator(".intelCircl")).toHaveCount(0);
   await analyze(page, "ef01".repeat(32));
   await openSources(page);
   await expect(card(page, "VirusTotal")).toContainText(/Unsupported/);
@@ -564,6 +563,7 @@ test("Reputation checks disclose public sharing, wait for Analyze or Enter and s
     "DB-IP Lite ranges",
     "IPsum, CINS Army and Feodo Tracker",
     "File hash lists",
+    "CIRCL hashlookup",
     "Domain lists",
   ])
     await page.getByLabel(label, { exact: true }).uncheck();
@@ -881,7 +881,12 @@ test("Full address and domain list results are separate even when one list fails
     await route.continue();
   });
   await page.goto("./#settings");
-  for (const label of ["Google Public DNS", "Registry RDAP", "VirusTotal live"])
+  for (const label of [
+    "Google Public DNS",
+    "Registry RDAP",
+    "VirusTotal live",
+    "CIRCL hashlookup",
+  ])
     await page.getByLabel(label, { exact: true }).uncheck();
   await page.goto("./#intelligence");
   await field(page).fill(url);
@@ -1013,6 +1018,8 @@ test("File identity and signature are independent of the verdict, with aliases c
       },
     });
   });
+  await page.goto("./#settings");
+  await page.getByLabel("CIRCL hashlookup", { exact: true }).uncheck();
   await page.goto("./#intelligence");
   await expect(field(page)).toHaveCSS("resize", "none");
   await analyze(page, "abc2".repeat(16));
@@ -1055,6 +1062,133 @@ test("File identity and signature are independent of the verdict, with aliases c
   await field(page).fill("example.org");
   await expect(profile).toHaveCount(0);
 });
+test("CIRCL adds only new file context alongside VirusTotal and cannot override a detection", async ({
+  page,
+}) => {
+  const hash = "ab12".repeat(16);
+  const name = "FixtureSetup.exe",
+    alias = "Installer.exe",
+    product = "Fixture Application";
+  const sent: unknown[] = [];
+  const calls = await intercept(page, async (r, url) => {
+    if (url.href === reputationURL.href)
+      return r.fulfill({
+        headers,
+        json: {
+          vt: {
+            status: "ok",
+            total: 72,
+            malicious: 3,
+            suspicious: 0,
+            name,
+            names: [alias],
+            product,
+          },
+        },
+      });
+    if (url.href !== circlURL.href) return r.abort();
+    sent.push(JSON.parse(r.request().postData()!));
+    return r.fulfill({
+      headers,
+      json: {
+        "SHA-256": hash.toUpperCase(),
+        FileName: alias,
+        source: "NIST NSRL",
+        "hashlookup:trust": 85,
+        ProductCode: { ProductName: product, ProductVersion: "9.8.7" },
+        privateNote: "never-display-this",
+      },
+    });
+  });
+  await page.goto("./#settings");
+  await expect(
+    page.getByLabel("CIRCL hashlookup", { exact: true }),
+  ).toBeChecked();
+  await page.getByLabel("File hash lists", { exact: true }).uncheck();
+  await page.goto("./#intelligence");
+  await field(page).fill(hash.toUpperCase());
+  await expect(button(page, "Analyze")).toHaveAccessibleDescription(/CIRCL/i);
+  expect(calls).toEqual([]);
+  await button(page, "Analyze").click();
+  const circl = page.locator(".intelSummary .intelCircl");
+  await expect(circl).toBeVisible();
+  for (const value of ["CIRCL hashlookup", "85", "9.8.7"])
+    await expect(circl).toContainText(value);
+  await expect(page.locator(".intelProfile")).toContainText(name);
+  for (const value of [name, alias, product, "never-display-this", hash])
+    await expect(circl).not.toContainText(value, { ignoreCase: true });
+  await expect(page.locator(".intelVerdict h3")).toHaveText("Suspicious");
+  await expect(
+    page.locator('a[href*="hashlookup.circl.lu/lookup/"]'),
+  ).toHaveCount(0);
+  expect(sent).toEqual([{ type: "SHA-256", value: hash }]);
+  expect(calls.map((u) => u.href).sort()).toEqual(
+    [circlURL.href, reputationURL.href].sort(),
+  );
+  await checkStorage(page);
+});
+
+test("CIRCL works independently and distinguishes no match from failures", async ({
+  page,
+}) => {
+  const md5 = "a1bf".repeat(8),
+    sha1 = "a1bf".repeat(10),
+    sha256 = "a1bf".repeat(16),
+    mismatch = "abcd".repeat(16);
+  const sent: unknown[] = [];
+  const calls = await intercept(page, async (r, url) => {
+    if (url.href !== circlURL.href) return r.abort();
+    const body = JSON.parse(r.request().postData()!);
+    sent.push(body);
+    if (body.value === mismatch)
+      return r.fulfill({
+        headers,
+        json: { "SHA-256": sha256, FileName: "WrongFile.exe" },
+      });
+    if (body.value === md5)
+      return r.fulfill({
+        headers,
+        json: {
+          MD5: md5,
+          FileName: "UniqueFixture.exe",
+          "hashlookup:trust": 50,
+          source: "NSRL",
+        },
+      });
+    return r.fulfill({
+      headers,
+      status: body.value === sha1 ? 404 : 503,
+      json: {},
+    });
+  });
+  await page.goto("./#settings");
+  for (const label of ["VirusTotal live", "File hash lists"])
+    await page.getByLabel(label, { exact: true }).uncheck();
+  await page.goto("./#intelligence");
+  const circl = page.locator(".intelSummary .intelCircl");
+  await analyze(page, md5);
+  await expect(circl).toContainText("UniqueFixture.exe");
+  await expect(page.locator(".intelVerdict h3")).toHaveText("Unknown");
+  await analyze(page, sha1);
+  await expect(circl).toContainText("No match");
+  await expect(circl).not.toContainText("UniqueFixture.exe");
+  await analyze(page, sha256);
+  await expect(circl).toContainText("Unavailable");
+  await expect(circl).not.toContainText("No match");
+  await analyze(page, mismatch);
+  await expect(circl).toContainText("Unavailable");
+  await expect(circl).not.toContainText("WrongFile.exe");
+  await analyze(page, "a1bf".repeat(32));
+  await expect(circl).toHaveCount(0);
+  expect(sent).toEqual([
+    { type: "MD5", value: md5 },
+    { type: "SHA-1", value: sha1 },
+    { type: "SHA-256", value: sha256 },
+    { type: "SHA-256", value: mismatch },
+  ]);
+  expect(calls).toHaveLength(4);
+});
+
 test("Domains and URL hosts distinguish registration, certificate, resolved IPs and network", async ({
   page,
 }) => {

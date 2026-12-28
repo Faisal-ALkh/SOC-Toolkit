@@ -12,19 +12,61 @@ function address(s) {
 }
 // Best-effort burst limit per isolate. No user data retained.
 let start = 0, calls = 0;
+let circlStart = 0, circlCalls = 0;
+async function knownFile(req, headers, fail, n) {
+  let type, value;
+  try {
+    const text = await req.text();
+    const input = JSON.parse(text);
+    ({type,value} = input);
+    if (text.length!==n || Object.keys(input).length!==2 || route(type,value)!=="files") return fail(400);
+  } catch { return fail(400); }
+  if (Date.now()-circlStart>=60000) { circlStart=Date.now(); circlCalls=0; }
+  if (++circlCalls>60) return fail(429);
+  try {
+    const algo = type.toLowerCase().replace("-","");
+    const r = await fetch("https://hashlookup.circl.lu/lookup/"+algo+"/"+value, {
+      headers:{Accept:"application/json"},redirect:"error",signal:AbortSignal.timeout(6500)
+    });
+    if (r.status===429) return fail(429);
+    if (r.status!==200 && r.status!==404) return fail(502);
+    if (Number(r.headers.get("Content-Length"))>262144) return fail(502);
+    const d = await r.json();
+    if (r.status===404) return fail(d?.query?.toLowerCase()===value ? 404 : 502);
+    if (d?.[type]?.toLowerCase()!==value) return fail(502);
+    function fields(obj, keys) {
+      const out={};
+      for (const k of keys) {
+        const v=obj?.[k];
+        if (typeof v==="string" && v.length<=255 && !/[\p{Cc}\p{Cf}<>@]|:\/\/|(?:token|password|api[_ -]?key)\s*[:=]|bearer\s/iu.test(v)) out[k]=v.trim();
+      }
+      return out;
+    }
+    const out=fields(d,["FileName","FileSize","source","db","PackageName","PackageVersion","Publisher"]);
+    out[type]=value;
+    if (out.FileName) out.FileName=out.FileName.split(/[\\/]/).pop();
+    if (count(d.FileSize)) out.FileSize=String(d.FileSize);
+    if (count(d["hashlookup:trust"]) && d["hashlookup:trust"]<=100) out["hashlookup:trust"]=d["hashlookup:trust"];
+    if (d.ProductCode) out.ProductCode=fields(d.ProductCode,["ProductName","ProductVersion","MfgName"]);
+    if (d.OpSystemCode) out.OpSystemCode=fields(d.OpSystemCode,["OpSystemName","OpSystemVersion"]);
+    return Response.json(out,{headers});
+  } catch { return fail(502); }
+}
 export default {
   async fetch(req, env) {
     const headers = {"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Vary":"Origin"};
     const fail = status => new Response(null,{status,headers});
     const u = new URL(req.url);
     const rep = u.pathname === "/v1/reputation";
-    if ((!rep && u.pathname !== "/v1/ipinfo") || u.search) return fail(404);
+    const circl = u.pathname === "/v1/circl";
+    if ((!rep && !circl && u.pathname !== "/v1/ipinfo") || u.search) return fail(404);
     if (req.headers.get("Origin") !== site) return fail(403);
     headers["Access-Control-Allow-Origin"] = site;
     if (req.method !== "POST") return fail(405);
     if (req.headers.get("Content-Type") !== "text/plain") return fail(415);
     const n = Number(req.headers.get("Content-Length"));
-    if (!(n >= 3 && n <= (rep ? 340 : 39)) || req.headers.has("Content-Encoding")) return fail(400);
+    if (!(n >= 3 && n <= (rep ? 340 : circl ? 100 : 39)) || req.headers.has("Content-Encoding")) return fail(400);
+    if (circl) return knownFile(req,headers,fail,n);
     if (rep) return reputation(req,env,headers,fail,n);
     try {
       const body = await req.text();

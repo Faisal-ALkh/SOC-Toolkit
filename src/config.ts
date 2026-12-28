@@ -27,6 +27,7 @@ export const sources = {
   urlLists: "Full URL lists",
   hashLists: "File hash lists",
   vtLive: "VirusTotal live",
+  circlLive: "CIRCL hashlookup",
   abuseLive: "AbuseIPDB live",
   ipinfoLive: "IPinfo live",
   geo: "GeoJS location & ASN",
@@ -74,6 +75,7 @@ export function sessionDefaults(saved: string | null): Config {
     if (!c.hashLists || !c.domainLists || !c.dns || !c.rdap || old.vt === false)
       c.vtLive = false;
     if (old.abuse === false) c.abuseLive = false;
+    if (!c.vtLive || old.circl === false) c.circlLive = false;
     return c;
   } catch {
     return defaults;

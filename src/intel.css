@@ -171,6 +171,49 @@
 .intelSummary {
   container-type: inline-size;
 }
+.intelCircl {
+  margin-top: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--well);
+  font-size: 13px;
+  padding: 12px 16px;
+  overflow-wrap: anywhere;
+}
+.circlLine {
+  display: flex;
+  align-items: center;
+  gap: 5px 16px;
+  flex-wrap: wrap;
+}
+.circlLine span,
+.intelCircl small {
+  color: var(--muted);
+}
+.circlLine b {
+  color: var(--text);
+}
+.intelCircl small {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+}
+.intelCircl dl {
+  margin: 10px 0;
+  display: grid;
+  gap: 8px 18px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+}
+.intelCircl dl > div {
+  display: block;
+  padding: 0;
+  border: 0;
+}
+.intelCircl dd {
+  margin: 2px 0 0;
+  font: inherit;
+  font-weight: 550;
+}
 .intelProfile {
   margin-top: 12px;
   padding: 14px 16px;

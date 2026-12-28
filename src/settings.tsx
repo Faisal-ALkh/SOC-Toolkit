@@ -47,10 +47,19 @@ export function Settings({ c, patch }: Props) {
           these checks and sends public IPs to AbuseIPDB and IPinfo. GeoJS can
           receive public IPs, Google can receive IPs or hostnames, and
           registries can receive domains. With DNS and live IPinfo enabled,
-          IPinfo checks the first public IP resolved for a hostname. URL paths
+          IPinfo checks the first public IP resolved for a hostname. CIRCL
+          checks MD5, SHA-1 and SHA-256 hashes against known files. URL paths
           and files stay local.
         </p>
-        {list(["vtLive", "abuseLive", "ipinfoLive", "geo", "dns", "rdap"])}
+        {list([
+          "vtLive",
+          "circlLive",
+          "abuseLive",
+          "ipinfoLive",
+          "geo",
+          "dns",
+          "rdap",
+        ])}
       </section>
     </>
   );

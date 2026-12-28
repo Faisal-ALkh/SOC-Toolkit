@@ -108,7 +108,7 @@ async function readResponse(r: Response, maxLength: number) {
   return s + decoder.decode();
 }
 async function workerRequest(
-  endpoint: "ipinfo" | "reputation",
+  endpoint: "ipinfo" | "reputation" | "circl",
   body: string,
   signal: AbortSignal,
 ): Promise<unknown> {
@@ -222,16 +222,65 @@ export function signatureState(status: string, evidence: boolean) {
     : "Unknown";
 }
 
-function metadata(d: Record<string, unknown>, type: string): Evidence {
-  if (type.startsWith("IP")) return ipAssociations(d);
-  const value = (x: unknown) =>
-    typeof x === "string" &&
+function metadataText(x: unknown) {
+  return typeof x === "string" &&
     x.length <= 255 &&
     !/[\p{Cc}\p{Cf}<>]|:\/\/|(?:token|password|api[_ -]?key)\s*[:=]|bearer\s/iu.test(
       x,
     )
-      ? x.trim()
-      : "";
+    ? x.trim()
+    : "";
+}
+async function circlEvidence(row: Row, signal: AbortSignal): Promise<Evidence> {
+  const type = row.type,
+    value = row.value.toLowerCase();
+  const data = await workerRequest(
+    "circl",
+    JSON.stringify({ type, value }),
+    signal,
+  );
+  const record = (x: unknown): Record<string, unknown> =>
+    x && typeof x === "object" && !Array.isArray(x)
+      ? (x as Record<string, unknown>)
+      : {};
+  const d = record(data);
+  const digest = d[type];
+  if (typeof digest !== "string" || digest.toLowerCase() !== value)
+    throw Error("Unavailable");
+  const product = record(d.ProductCode),
+    os = record(d.OpSystemCode);
+  const text = (x: unknown) => {
+    const s = metadataText(x);
+    return /^(?:TBD|none|null|unknown|n\/a)$/i.test(s) ? "" : s;
+  };
+  const out: Evidence = { Lookup: "Match" };
+  const file = text(d.FileName).split(/[\\/]/).pop();
+  if (file && file !== "." && file !== "..") out["File name"] = file;
+  const fields = {
+    Product: text(product.ProductName),
+    Version: text(product.ProductVersion) || text(d.PackageVersion),
+    Package: text(d.PackageName),
+    Publisher: text(product.MfgName) || text(d.Publisher),
+    "Operating system": [text(os.OpSystemName), text(os.OpSystemVersion)]
+      .filter(Boolean)
+      .join(" "),
+    Source: text(d.source) || text(d.db),
+  };
+  for (const [key, field] of Object.entries(fields))
+    if (field) out[key] = field;
+  const number = (x: unknown) =>
+    typeof x === "string" && /^\d{1,16}$/.test(x) ? Number(x) : x;
+  const size = number(d.FileSize),
+    trust = number(d["hashlookup:trust"]);
+  if (typeof size === "number" && Number.isSafeInteger(size) && size >= 0)
+    out["File size"] = size + " bytes";
+  if (typeof trust === "number" && trust >= 0 && trust <= 100)
+    out["Trust score"] = trust + "/100";
+  return out;
+}
+function metadata(d: Record<string, unknown>, type: string): Evidence {
+  if (type.startsWith("IP")) return ipAssociations(d);
+  const value = metadataText;
   const list = (x: unknown) =>
     Array.isArray(x)
       ? [...new Set(x.slice(0, 100).map(value).filter(Boolean))]
@@ -464,14 +513,12 @@ export function plan(row: Row, c: Config, full = false) {
       );
       if (row.type !== "SHA-1") tweet("file", v);
     }
-    report(
-      "CIRCL hashlookup",
-      "https://hashlookup.circl.lu/lookup/" +
-        row.type.replace("-", "").toLowerCase() +
-        "/" +
-        v,
-      "Known-file metadata · open JSON",
-    );
+    if (c.circlLive)
+      check(
+        "CIRCL hashlookup",
+        "https://www.circl.lu/services/hashlookup/",
+        (signal) => circlEvidence(row, signal),
+      );
     return plans.concat(liveChecks(host, c, false));
   }
   if (!eligible(row)) {
@@ -695,11 +742,13 @@ export async function lookup(
       status:
         timeout.aborted || (e as Error).name === "TimeoutError"
           ? "Timeout"
-          : ["Authentication failed", "Quota exceeded", "No report"].includes(
-                msg,
-              )
-            ? msg
-            : "Unavailable",
+          : name === "CIRCL hashlookup" && msg === "No report"
+            ? "No match"
+            : ["Authentication failed", "Quota exceeded", "No report"].includes(
+                  msg,
+                )
+              ? msg
+              : "Unavailable",
     };
   }
 }
@@ -711,6 +760,24 @@ export function sameCountry(a: Evidence, b: Evidence) {
   return undefined;
 }
 
+export function additionalFileFacts(record: Evidence, vt?: Evidence): Evidence {
+  const normalize = (s: string) =>
+    s.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+  const seen = new Set(
+    Object.values(vt || {})
+      .flatMap((v) => v.split("\n"))
+      .map(normalize),
+  );
+  const extra: Evidence = {};
+  for (const [k, v] of Object.entries(record)) {
+    if (k === "Lookup" || !v) continue;
+    const key = normalize(v);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    extra[k] = v;
+  }
+  return extra;
+}
 export function summary(row: Row, cards: Card[]) {
   const supplied = cards.filter((x) => x.name.includes("supplied report"));
   const lines = [
@@ -774,6 +841,19 @@ export function summary(row: Row, cards: Card[]) {
     "Certificate observed",
   ];
   for (const card of results) {
+    if (card.name === "CIRCL hashlookup") {
+      const facts = additionalFileFacts(
+        card.data!,
+        cards.find((x) => x.name === "VirusTotal · live")?.data,
+      );
+      lines.push(
+        [
+          card.name + " — Known file",
+          ...Object.entries(facts).map(([k, v]) => k + " " + v),
+        ].join(" · "),
+      );
+      continue;
+    }
     const facts = Object.entries(card.data!).filter(
       ([key]) =>
         fields.includes(key) ||
@@ -793,6 +873,7 @@ export function summary(row: Row, cards: Card[]) {
       "No records",
       "Quota exceeded",
       "No report",
+      "No match",
       "Authentication failed",
     ].includes(x.status),
   ))

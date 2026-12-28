@@ -114,3 +114,86 @@ test("Worker suppresses upstream errors and mismatched data", async (t) => {
     assert.equal(await r.text(), "");
   }
 });
+
+const circlUrl = "https://example.org/v1/circl";
+const fileLookup = (type, value) =>
+  check(JSON.stringify({ type, value }), {}, circlUrl);
+test("CIRCL accepts only known digest formats and sends no credentials", async (t) => {
+  const mock = t.mock.method(globalThis, "fetch", async (target, opts) => {
+    const digest = target.split("/").at(-1);
+    const type = { 32: "MD5", 40: "SHA-1", 64: "SHA-256" }[digest.length];
+    assert.equal(
+      target,
+      "https://hashlookup.circl.lu/lookup/" +
+        type.replace("-", "").toLowerCase() +
+        "/" +
+        digest,
+    );
+    assert.equal(opts.redirect, "error");
+    assert.deepEqual(opts.headers, { Accept: "application/json" });
+    return Response.json({
+      [type]: digest.toUpperCase(),
+      FileName: "folder/fixture.exe",
+      FileSize: 0,
+      "hashlookup:trust": 50,
+      source: "NSRL",
+      ProductCode: {
+        ProductName: "Example",
+        ProductVersion: "1",
+        private: "ignore",
+      },
+      debug: token,
+      parents: [{ source: "ignore" }],
+    });
+  });
+  for (const [type, value] of [
+    ["IP", "8.8.8.8"],
+    ["Domain", "example.org"],
+    ["SHA-512", "a".repeat(128)],
+    ["MD5", "a".repeat(40)],
+    ["SHA-1", "../"],
+  ])
+    assert.equal((await fileLookup(type, value)).status, 400);
+  assert.equal(
+    (await check("{}", { Origin: "https://example.org" }, circlUrl)).status,
+    403,
+  );
+  assert.equal(mock.mock.callCount(), 0);
+  for (const [type, n] of [
+    ["MD5", 32],
+    ["SHA-1", 40],
+    ["SHA-256", 64],
+  ]) {
+    const value = "a".repeat(n),
+      r = await fileLookup(type, value);
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get("Cache-Control"), "no-store");
+    assert.equal(r.headers.get("Access-Control-Allow-Origin"), origin);
+    assert.deepEqual(await r.json(), {
+      [type]: value,
+      FileName: "fixture.exe",
+      FileSize: "0",
+      "hashlookup:trust": 50,
+      source: "NSRL",
+      ProductCode: { ProductName: "Example", ProductVersion: "1" },
+    });
+  }
+  assert.equal(mock.mock.callCount(), 3);
+});
+test("CIRCL distinguishes a confirmed miss, mismatch, quota and provider failure", async (t) => {
+  const value = "1".repeat(64);
+  let response;
+  t.mock.method(globalThis, "fetch", async () => response);
+  for (const [status, body, expected] of [
+    [404, { query: value }, 404],
+    [404, {}, 502],
+    [429, {}, 429],
+    [200, { "SHA-256": "b".repeat(64) }, 502],
+    [503, {}, 502],
+  ]) {
+    response = Response.json(body, { status });
+    const result = await fileLookup("SHA-256", value);
+    assert.equal(result.status, expected);
+    assert.equal(await result.text(), "");
+  }
+});

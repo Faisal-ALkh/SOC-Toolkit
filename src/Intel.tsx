@@ -24,6 +24,7 @@ import {
   summary,
   sameCountry,
   inspect,
+  additionalFileFacts,
   type Evidence,
   type Card,
 } from "./providers";
@@ -51,7 +52,6 @@ const reportLabels: Record<string, string> = {
   "VirusTotal · URL": "VirusTotal search",
   AbuseIPDB: "AbuseIPDB",
   "IPinfo · report": "IPinfo",
-  "CIRCL hashlookup": "CIRCL hashlookup",
 };
 
 function ProviderLink({ label, href }: { label: string; href?: string }) {
@@ -66,6 +66,39 @@ function ProviderLink({ label, href }: { label: string; href?: string }) {
       {label}
       <ExternalLink aria-hidden="true" />
     </a>
+  );
+}
+
+function CirclResult({ card, vt }: { card: Card; vt?: Evidence }) {
+  const extra = additionalFileFacts(card.data || {}, vt);
+  const score = extra["Trust score"];
+  const source = extra.Source;
+  delete extra["Trust score"];
+  delete extra.Source;
+  return (
+    <div className="intelCircl" aria-live="polite">
+      <div className="circlLine">
+        <ProviderLink label={card.name} href={card.link} />
+        <strong>
+          {card.data
+            ? "Known file"
+            : card.status === "Loading"
+              ? "Checking…"
+              : card.status}
+        </strong>
+        {source && <span>{source}</span>}
+        {score && (
+          <span>
+            Trust score · <b>{score}</b>
+            {score === "50/100" && " (neutral)"}
+          </span>
+        )}
+      </div>
+      {Object.keys(extra).length > 0 && <Facts data={extra} />}
+      {card.data && (
+        <small>A known-file match alone cannot establish safety.</small>
+      )}
+    </div>
   );
 }
 
@@ -653,8 +686,10 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
       report.slice(report.indexOf("\n"))
     : report;
   const reports = new Map<string, string>();
+  const circl = cards.find((x) => x.name === "CIRCL hashlookup");
   const checks: Card[] = [];
   for (const card of cards) {
+    if (card === circl) continue;
     const label = attached
       ? card.name.split(" · ")[0]
       : reportLabels[card.name];
@@ -677,7 +712,10 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
   );
   const disclose =
     !attached &&
-    (c.vtLive || ipServices.length > 0 || domainServices.length > 0);
+    (c.vtLive ||
+      c.circlLive ||
+      ipServices.length > 0 ||
+      domainServices.length > 0);
   const notice = disclose ? "intelDisclosure" : undefined;
   return (
     <>
@@ -745,6 +783,7 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
                 public dataset. Do not enter confidential indicators.{" "}
               </strong>
             )}
+            {c.circlLive && "CIRCL receives supported file hashes. "}
             {(ipServices.length > 0 || domainServices.length > 0) && (
               <>
                 Analyze sends{" "}
@@ -803,6 +842,7 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
             <Assessment result={result} />
             <Overview cards={cards} reports={reports} isHost={isHost} />
             {fileData && <FileProfile key={row.value} data={fileData} />}
+            {circl && <CirclResult card={circl} vt={fileData} />}
             {isHost && <HostProfile key={row.value} cards={cards} />}
             {report
               .split("\n")

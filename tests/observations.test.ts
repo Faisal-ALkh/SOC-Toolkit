@@ -62,9 +62,10 @@ test("Query planner only checks full eligible URLs on request and separates hash
     assert.deepEqual(names("ab12".repeat(n / 4)), [
       "ESET Research",
       "TweetFeed · file",
+      "CIRCL hashlookup",
       "VirusTotal · live",
     ]);
-  assert.deepEqual(names("ab12".repeat(10)), ["ESET Research", "VirusTotal · live"]);
+  assert.deepEqual(names("ab12".repeat(10)), ["ESET Research", "CIRCL hashlookup", "VirusTotal · live"]);
   assert.deepEqual(names("ab12".repeat(32)), []);
 });
 test("Reject mismatched, incomplete, malformed and duplicate snapshot records", () => {
