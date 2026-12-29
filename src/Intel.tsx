@@ -599,10 +599,9 @@ export function Intel({
     [choices, setChoices] = useState<Row[]>([]),
     [error, setError] = useState("");
   const [attached, setAttached] = useState<ReturnType<typeof parseReport>>();
-  const emailInput =
-    value.length <= 512 &&
-    value.includes("@") &&
-    classify(value.trim()).type === "Email";
+  const raw = value.trim();
+  const sender = raw.includes("@") ? classify(raw) : undefined;
+  const emailInput = sender?.type === "Email";
   const ref = useRef<AbortController | null>(null);
   // Settings can change while DNS is still waiting to start an IPinfo lookup.
   const enabled = (Object.keys(sources) as Source[])
@@ -625,7 +624,6 @@ export function Intel({
   function analyze(x?: Row) {
     clear();
     if (!x) {
-      const raw = value.trim();
       if (raw.startsWith("{")) {
         let obj;
         try {
@@ -670,7 +668,7 @@ export function Intel({
         return setError(
           "Enter one indicator or an authorized provider report.",
         );
-      const candidate = classify(raw);
+      const candidate = sender ?? classify(raw);
       if (
         candidate.type !== "Invalid" &&
         !/[,;](?:https?|hxxps?)(?::|\[:\])/i.test(raw)
@@ -783,7 +781,7 @@ export function Intel({
             autoComplete="off"
             maxLength={1000000}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && value.trim()) {
+              if (e.key === "Enter" && !e.shiftKey && raw) {
                 e.preventDefault();
                 analyze();
               }
@@ -802,22 +800,21 @@ export function Intel({
             placeholder="Enter an IP, domain, URL, file hash or sender email"
           />
           <div className="row">
-            {!value.trim().startsWith("{") &&
-              /h(?:tt|xx)ps?(?::|\[:\])/i.test(value) && (
-                <Select
-                  label="URL scope"
-                  value={scope}
-                  set={(x) => {
-                    clear();
-                    setScope(x);
-                  }}
-                  list={["Domain only", "Full public URL"]}
-                />
-              )}
+            {!raw.startsWith("{") && /h(?:tt|xx)ps?(?::|\[:\])/i.test(raw) && (
+              <Select
+                label="URL scope"
+                value={scope}
+                set={(x) => {
+                  clear();
+                  setScope(x);
+                }}
+                list={["Domain only", "Full public URL"]}
+              />
+            )}
             <button
               className="primary"
               aria-describedby={notice}
-              disabled={!value.trim()}
+              disabled={!raw}
               onClick={() => analyze()}
             >
               <Search />
@@ -886,14 +883,15 @@ export function Intel({
         )}
         {notice && (
           <small className="ipDisclosure" id={notice}>
-            {emailInput && c.forumSpam && eligible(classify(value.trim()))
-              ? "Stop Forum Spam receives a hash of the full address. "
-              : "Use public indicators only. "}
+            {emailInput &&
+              c.forumSpam &&
+              eligible(sender) &&
+              "Stop Forum Spam receives a hash of the full address. "}
             Change or disable lookup sources in <a href="#settings">Settings</a>
             .
           </small>
         )}
-        {!row && /^h(?:tt|xx)ps?(?::|\[:\])/i.test(value.trim()) && (
+        {!row && /^h(?:tt|xx)ps?(?::|\[:\])/i.test(raw) && (
           <p>
             {scope === "Domain only"
               ? "Select Full public URL to check the exact address against phishing lists."

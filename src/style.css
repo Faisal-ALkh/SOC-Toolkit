@@ -293,6 +293,9 @@ nav.bottom {
   margin: 0;
   line-height: 1.65;
 }
+.aboutTools p + p {
+  margin-top: 0.65em;
+}
 .aboutBrand {
   display: flex;
   align-items: center;

@@ -197,7 +197,10 @@ test("Optional headers and exact team evidence remain local, relay checks requir
   });
   await expect(page.locator(".teamImport")).toContainText("1 address loaded");
   await page.goto("./#intelligence");
-  await field(page).fill("special.sender[@]example.org");
+  await field(page).fill("special.sender[@]example.org" + " ".repeat(520));
+  await expect(field(page)).toHaveAccessibleDescription(
+    /Stop Forum Spam receives a hash/,
+  );
   const panel = page.locator(".mailExtras");
   await expect(panel).toHaveJSProperty("open", false);
   await panel.locator("summary").click();
@@ -663,7 +666,11 @@ test("Reputation checks link to source settings, wait for Analyze or Enter and s
   await expect(
     page.getByText(/Change or disable lookup sources/i),
   ).toBeVisible();
-  await expect(page.getByText(/Use public indicators only/i)).toBeVisible();
+  await expect(page.getByText(/Use public indicators only/i)).toHaveCount(0);
+  await expect(page.locator(".ipDisclosure a")).toHaveAttribute(
+    "href",
+    "#settings",
+  );
   expect(calls).toEqual([]);
   await button(page, "Analyze").click();
   await expect(

@@ -108,6 +108,18 @@ test("mobile layout, light mode, malformed input, decoder to sweep", async ({
   await page.getByRole("link", { name: "About", exact: true }).click();
   await expect(page.locator("main").getByText(credit)).toBeVisible();
   await expect(page.locator(".aboutTools h2")).toHaveText(toolNames);
+  const about = page.locator(".aboutTools");
+  for (const term of [
+    "Stop Forum Spam",
+    "Sefinek",
+    "DKIM",
+    "recipe",
+    "index=*",
+    "Elastic KQL",
+  ])
+    await expect(about).toContainText(term);
+  await about.getByRole("link", { name: "Choose lookup sources" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
   await page.goto("./#dashboard");
   await page.locator('.tool[href="#decoder"]').click();
   const box = page.getByLabel("Original", { exact: true });

@@ -1,12 +1,141 @@
 # SOC Toolkit
 
-[Open SOC Toolkit](https://faisal-alkh.github.io/SOC-Toolkit/) · [Deployment history](https://github.com/Faisal-ALkh/SOC-Toolkit/actions/workflows/pages.yml)
+[Open SOC Toolkit](https://faisal-alkh.github.io/SOC-Toolkit/) · [Settings](https://faisal-alkh.github.io/SOC-Toolkit/#settings) · [Deployment history](https://github.com/Faisal-ALkh/SOC-Toolkit/actions/workflows/pages.yml)
 
-A React and TypeScript workbench for reviewing indicators, generating Splunk SPL and Kibana KQL, and decoding text. The browser handles extraction, query generation and decoding. A Cloudflare Worker handles live VirusTotal, AbuseIPDB, CIRCL and IPinfo Lite lookups. Visitors need no account, provider key or SIEM connection. Analysts decide where and when to execute queries.
+Made by **Faisal.ALkherayef** for security analysts who want to check an indicator, decode suspicious text and prepare a SIEM search in one browser tab. The hosted toolkit requires no sign-in, personal API keys or SIEM connection.
+
+| Tool | Shortcut | Try it |
+| --- | --- | --- |
+| [IOC Intelligence](https://faisal-alkh.github.io/SOC-Toolkit/#intelligence) | `Alt+1` | Enter `alerts[@]example[.]org` and select **Analyze**. Compare exact email reports with domain reputation. |
+| [CyberChef](https://faisal-alkh.github.io/SOC-Toolkit/#decoder) | `Alt+2` | Paste `ZXhhbXBsZS5vcmc=`, add **From Base64**, then **Defang**. The output is `example[.]org`. |
+| [IOC Sweep Generator](https://faisal-alkh.github.io/SOC-Toolkit/#sweep) | `Alt+3` | Paste `192.0.2.10` and `example.org` on separate lines. Select **Extract IOCs**, then **Generate queries** to compare Splunk SPL and Elastic KQL. |
+
+> **Before analyzing a real case**, check **Settings → Live lookups**. Enabled services receive applicable indicators when you select **Analyze** or choose a candidate. VirusTotal queries can trigger scanning and appear in its public dataset. Stop Forum Spam receives a hash that can identify the email address. Turn off every live lookup for browser-only analysis. Local checks still download shared datasets from this site.
+
+## IOC Intelligence
+
+Start with the verdict and its reason. Expand **Sources** to compare evidence, dates and missing coverage. Links beside results open the provider's record on demand. The app never visits a URL you submit for analysis.
+
+### Investigate a sender
+
+A sender address is enough to start. The two exact-address checks run automatically when enabled, even without headers or a team export. Both normalize the domain and preserve the mailbox's case, dots and plus tags.
+
+| Check | How it works | What a hit means |
+| --- | --- | --- |
+| [Stop Forum Spam](https://www.stopforumspam.com/usage) | The browser sends an MD5 digest of the address to Stop Forum Spam through Cloudflare. | The result shows the number of forum or blog abuse reports and the last seen date when available. |
+| [Sefinek](https://github.com/sefinek/Blacklisted-Emails) | The browser compares a SHA-256 digest against a snapshot downloaded from this site. The address and digest stay local for this check. | **Listed** means the address appears on the published blocklist. Check the sync date for historical results. |
+
+Expand **All sender checks** for domain age, reputation, mail routing, published SPF and DMARC policies, disposable domains, possible impersonation, certificate history and related IP evidence. A shared server may host many domains. A listed or spoofed address alone cannot identify who sent a particular message.
+
+To see an address report, try `test[@]example.com` with the default settings. It returned three Stop Forum Spam reports during testing. The count can change. This is a reserved example address, and a report alone does not establish abuse.
+
+**Optional headers** are closed by default. For a walkthrough, enter `alerts@example.org`, open **Email headers**, paste this fictional header block and select **Analyze**.
+
+```text
+From: Example Alerts <alerts@example.org>
+Reply-To: accounts@example.net
+Return-Path: <bounce@example.org>
+Received: from mail.example.org (mail.example.org [192.0.2.10]) by mx.example.com
+Authentication-Results: mx.example.com; spf=fail smtp.mailfrom=example.org;
+ dkim=none; dmarc=fail header.from=example.org
+```
+
+Look for the different **Reply-To** domain and the reported DMARC failure. These findings come from the pasted headers. The domain's public DNS policies describe how it expects mail to be handled. Confirm the message results with the receiving system because headers can be forged.
+
+- Enter a **Receiving gateway ID** such as `mx.example.com` to select the first matching `Authentication-Results` field. Headers stay in the browser.
+- **Check relay IP** appears for an eligible public relay in the newest `Received` line. Selecting it shares only that IP with enabled VirusTotal, IPinfo and AbuseIPDB services. The example uses a documentation address, so it has no relay lookup.
+- **Settings → Team sender history** compares addresses locally with an authorized Defender EmailEvents CSV, MISP event or attribute JSON, or SIEM CSV. Use a `sender` or `email` column and optionally `date`, `verdict`, `action` and `campaign`. The import limit is 5 MB and 50,000 rows. A flagged record refers to the visible sender in a past event. Replace or remove the history, select **Clear All** or reload to discard it.
+
+### Investigate other indicators
+
+| Input | What to review |
+| --- | --- |
+| **IPv4 or IPv6** | Compare VirusTotal engine counts, AbuseIPDB confidence, reverse DNS and network ownership. IPinfo is the preferred country source. GeoJS provides city and region when its country agrees. GeoJS or DB-IP can supply a missing country. Location is approximate. IPv4 list coverage varies by feed. |
+| **Domain or URL** | Review registration, current A and AAAA records, organization and TLS certificate details. VirusTotal may show historical addresses. With DNS and IPinfo enabled, the toolkit checks the first eligible public IP for network context. Hosting or a shared certificate alone cannot establish ownership. |
+| **File hash** | For MD5, SHA-1 and SHA-256, review the filename, product, signer, signing date and verification status when available. Expand **Signature & file details** or search **Other names**. CIRCL adds known-file details while suppressing duplicate VirusTotal names and product data. A valid signature alone cannot establish safety. SHA-512 is identified locally. |
+| **Existing JSON report** | Paste one VirusTotal v3, AbuseIPDB v2 or IPinfo report directly into the input. The browser reads it locally. Verify its origin and analysis date. |
+
+URLs default to **Domain only**. **Full public URL** also checks the normalized URL against local snapshots, including its scheme and case-sensitive path. URLs with credentials, queries, fragments or other sensitive patterns skip the full check. The eligible host can still go to enabled services. URL paths and file contents stay out of live requests.
+
+### Read the verdict
+
+| Verdict | How to interpret it |
+| --- | --- |
+| **Checking** | Sources are still responding. The result can change as evidence arrives. |
+| **Malicious** | A current exact phishing URL or ESET malware sample match qualifies. For email, the sender domain needs at least two VirusTotal malicious detections and a current direct domain listing or recent exact domain report from TweetFeed. |
+| **Suspicious** | Review the highlighted evidence. Examples include an exact address report, a header warning, a positive engine result, abuse confidence or a historical IP listing. |
+| **Unknown** | The checks found insufficient evidence. A missing record, an unavailable provider and a zero detection count are different outcomes. None proves safety. |
+
+VirusTotal's malicious and suspicious counts are separate engine categories. For example, `12 / 74 malicious` and `0 / 74 suspicious` mean twelve engines used the malicious category and none used the suspicious category. Network location and CIRCL's known-file score do not set the verdict. The full decision logic lives in [verdict.ts](src/verdict.ts).
+
+## CyberChef
+
+Build a recipe by adding operations, then reorder, disable or remove individual steps. **Auto Bake** updates the output as you edit. Turn it off to run **Bake** manually. This local workspace independently implements a subset of [GCHQ CyberChef](https://github.com/gchq/CyberChef) operations.
+
+- Use **Auto Decode** for a first pass. Select the operation and character set manually when a string could be either hex or Base64. Nested decoding stops after five layers.
+- PowerShell `-enc` and `-EncodedCommand` arguments use UTF-16LE. The decoder never executes the recovered text. **Remove NUL** removes U+0000 and preserves literal `\x00` text.
+- Review the output before exporting. Sending extracted indicators to IOC Sweep Generator replaces its current input. This action starts no reputation lookups.
+
+## IOC Sweep Generator
+
+1. Paste indicators into one box. For event text, enable **Mixed logs**. Select **Extract IOCs** again after editing.
+2. Filter by type and check ambiguous entries in **Review indicators**. **All** includes private IPs and internal domains.
+3. Choose Splunk, Elastic or both. Set the number of searches from 1 to 10. The generator keeps the input order, distributes indicators evenly and skips empty batches.
+4. Leave **Add time range** off to use the SIEM time picker. For a recent interval, one batch uses relative time and multiple batches share fixed bounds at generation. For a specific start, use your device's local time. Keep **Until now** for a moving end or select an exclusive end.
+5. For Splunk, enable **Include results table** to choose display columns. Select **Generate queries** and copy each batch into your SIEM. **Copy All** groups separate searches for review. The toolkit runs no SIEM queries.
+
+The example above generates these searches without time filters.
+
+**[Splunk SPL](https://help.splunk.com/en/splunk-enterprise/search/search-manual/10.4/specify-time-ranges/specify-time-modifiers-in-your-search)**
+
+```text
+index=* ("192.0.2.10" OR "example.org")
+```
+
+**[Elastic KQL](https://www.elastic.co/docs/reference/query-languages/kql)**
+
+```text
+("192.0.2.10" OR *example.org*)
+```
+
+Narrow `index=*` to the indexes relevant to the investigation when possible. Specific times use epoch seconds in Splunk and UTC bounds on `@timestamp` in Elastic. The Discover time picker can narrow those bounds further. Verify your searchable fields and tokenization. Leading wildcards can be expensive, may require configuration and can match unrelated hostnames.
+
+## Privacy, sources and attribution
+
+Investigation state stays in memory. **Clear All** cancels work, removes inputs, results and team history, and keeps the current theme and source switches. Clear downloaded files and clipboard contents separately. Reloading restores session defaults and honors legacy source opt-outs. Review **Settings** again after a reload.
+
+**Live services** receive only the applicable lookup data when enabled. Browser requests to the Worker omit credentials and the referrer. Provider availability depends on access rights, quotas, CORS and network conditions. Review each service's terms before sharing results or operating a deployment.
+
+| Service | Data sent and purpose |
+| --- | --- |
+| [VirusTotal](https://docs.virustotal.com/reference/ip-info) | Cloudflare sends an eligible IP, hostname or supported file hash for engine totals and available report metadata. See [API access](https://docs.virustotal.com/reference/public-vs-premium-api) and [service terms](https://cloud.google.com/terms/secops/service-terms). |
+| [AbuseIPDB](https://docs.abuseipdb.com/api/v2) | Cloudflare sends a public IP for abuse confidence and reports over 90 days. For email, DNS can supply the sender domain's first public IP. See [usage terms](https://www.abuseipdb.com/legal). |
+| [IPinfo](https://ipinfo.io/) | Cloudflare sends a public IP for country, continent, ASN, operator and AS domain. IP data by IPinfo under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Local ranges can take over after a failed or slow response. |
+| [CIRCL hashlookup](https://www.circl.lu/services/hashlookup/) | Cloudflare sends a hash algorithm and digest for known-file context, then verifies the returned digest. A score of 50 is neutral. Data under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). |
+| [Stop Forum Spam](https://www.stopforumspam.com/usage) | Cloudflare forwards the full address's MD5 digest for exact email reports. Treat this digest as sensitive. See [license](https://www.stopforumspam.com/license) and [privacy](https://www.stopforumspam.com/gdpr). |
+| [GeoJS](https://www.geojs.io/docs/v1/endpoints/geo/) | The browser sends a public IP for estimated location and network details. See [terms](https://www.geojs.io/tos/). |
+| [Google Public DNS](https://developers.google.com/speed/public-dns/docs/doh/json) | The browser requests reverse DNS for IPs or address, alias and mail records for hostnames. Sender checks also query policy records. See [terms](https://developers.google.com/speed/public-dns/terms). |
+| [Registry RDAP](https://data.iana.org/rdap/dns.json) | The browser requests registration data for the registrable domain under [Verisign](https://www.verisign.com/legal-center/rdap-terms) (.com, .net) or [Public Interest Registry](https://rdap.publicinterestregistry.org/rdap/domain/example.org) (.org). Other suffixes have an ICANN Lookup link. |
+| [Cert Spotter](https://sslmate.com/help/reference/ct_search_api_v1) | The browser sends the sender domain to retrieve certificate information. The app shows up to four unexpired validity periods from the first page. |
+
+**Local datasets** are distributed with the site. The browser downloads shared indexes and compares indicators locally. Check the dates in **Sources** before relying on a match.
+
+| Dataset | Coverage and attribution |
+| --- | --- |
+| [IPinfo Lite](https://ipinfo.io/lite) | IPv4 and IPv6 ranges from the [Alice39s reduced CSV](https://github.com/Alice39s/ipinfo-csv-lite). Checksums verify consistency with the mirror's manifest. The mirror is not independently verified against IPinfo's account download. Retain date, attribution and [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) licensing. |
+| [DB-IP Lite](https://db-ip.com/) | IPv4 and IPv6 [country](https://db-ip.com/db/download/ip-to-country-lite) and [ASN](https://db-ip.com/db/download/ip-to-asn-lite) indexes under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). |
+| [IPsum](https://github.com/stamparm/ipsum), [CINS Army](https://cinsscore.com/list/ci-badguys.txt), [Feodo Tracker](https://feodotracker.abuse.ch/blocklist/) | Overlapping IPv4 lists covering contributing blocklists, suspicious activity and historical botnet infrastructure respectively. IPsum uses the Unlicense. Feodo uses [CC0](https://abuse.ch/terms-of-use/). CINS membership supplies no numerical score. |
+| [HaGeZi TIF Mini](https://github.com/hagezi/dns-blocklists) | Hostname and parent domain matches up to the registrable domain. Original list and GPL-3.0 license distributed unchanged. |
+| [TweetFeed](https://github.com/0xDanielLopez/TweetFeed) | Community reports for hostnames, URLs, MD5 and SHA-256. CC0-1.0. Older sender-domain reports provide historical context after 30 days. |
+| [Phishing.Database](https://github.com/Phishing-Database/Phishing.Database) | Exact active phishing URL matches at collection time. MIT. Sender checks also review host history from this list and TweetFeed. |
+| [ESET Research](https://github.com/eset/malware-ioc) | Published malware sample MD5, SHA-1 and SHA-256 values. BSD-2-Clause. |
+| [Sefinek](https://github.com/sefinek/Blacklisted-Emails) and [Disposable Email Domains](https://github.com/disposable/disposable-email-domains) | Exact email digest snapshot and disposable domain list. Both distributed with MIT licenses. |
+
+Keep [third-party notices](public/THIRD-PARTY-NOTICES.txt) and distributed dataset licenses with the build.
 
 ## Run locally
 
-Use Node.js 24, Git with partial clone support and npm from the project root.
+Use Node.js 24, npm, Git with partial clone support and a recent browser with Web Workers, `AbortSignal.any`, `AbortSignal.timeout` and `Intl.DateTimeFormat`. From the project root, install dependencies and prepare the datasets.
 
 ```sh
 npm ci
@@ -14,7 +143,11 @@ npm run network-data
 npm run dev
 ```
 
-Open the development server at `/SOC-Toolkit/`. Use a recent browser with Web Workers, `AbortSignal.any`, `AbortSignal.timeout` and `Intl.DateTimeFormat`. The app bundles Tailwind CSS, Inter, Lucide icons and the public suffix data in `tldts`. Vite development tooling is local. Deploy only the production build.
+Open the printed development origin at `/SOC-Toolkit/`. The dataset step needs network access. The hosted Worker accepts the production site origin, so local development can use local ranges and test fixtures for Worker-backed services. Direct browser lookups have separate switches.
+
+The frontend uses React, TypeScript, Vite, Tailwind CSS, Inter, Lucide and public suffix data from `tldts`. The production build runs TypeScript before Vite and writes `dist/`. Serve the build over HTTP at the project path so asset URLs and Web Workers resolve correctly.
+
+### Test and preview
 
 ```sh
 npm run lint
@@ -25,125 +158,58 @@ npm run e2e
 npx vite preview
 ```
 
-For a deployed-site check, run `SOC_LIVE=1 npm run e2e` from a POSIX shell. In PowerShell, set `$env:SOC_LIVE="1"` before running `npm run e2e` and remove the variable afterward. This exercises the public Pages build with synthetic data. Provider fixtures intercept external requests during intelligence tests.
+On Windows, Playwright uses installed Microsoft Edge, so skip the Chromium download. On a clean Linux runner use `npx playwright install --with-deps chromium`. Leave port 4173 free for the test server. Start the manual preview after tests finish.
 
-On a clean Linux runner use `npx playwright install --with-deps chromium`. On Windows the tests use installed Microsoft Edge, so skip the Chromium download there. The build runs `tsc` before Vite and writes `dist/`. Leave port 4173 free for Playwright. Preview the printed local origin under `/SOC-Toolkit/`. Opening `dist/index.html` directly from disk bypasses the required project path and worker origin.
+To exercise the published frontend, run `SOC_LIVE=1 npm run e2e` in a POSIX shell. In PowerShell use the following commands.
 
-## Generate and review a sweep
+```powershell
+$env:SOC_LIVE = "1"
+try { npm run e2e } finally { Remove-Item Env:SOC_LIVE }
+```
 
-1. Open **IOC Sweep Generator** with Alt+3. Paste all indicators into the same box, ideally one per line. Add more there and select **Extract IOCs** again. Enable **Mixed logs** for event text. Editing input clears previous results.
-2. Use the type buttons to restrict a search to IPv4, IPv6, domains or another detected type. **All** includes private addresses and internal domains. Check ambiguous values and individual selections in **Review indicators**.
-3. Select a SIEM and the number of searches, from 1 to 10. Splitting preserves order and distributes the selected indicators as evenly as possible. With fewer indicators than searches, only nonempty searches are produced.
-4. Leave **Add time range** off to use the SIEM time picker. Otherwise choose a recent interval or enter a start on your device clock. Recent intervals are fixed at generation across split batches. A single batch uses a relative interval. Keep **Until now** checked for a moving end or clear it to choose an exclusive end. Specific dates use epoch seconds for Splunk and UTC for Elastic. The optional Elastic range uses @timestamp. The Discover time picker may narrow it further.
-5. For Splunk, **Include results table** adds selected display columns after the search. Choose **Generate queries** and copy each complete query. Copy All groups separate batches for review.
+Browser tests use synthetic inputs and intercept provider requests with fixtures. Passing them checks the frontend against known responses. Verify live provider availability separately with authorized test data.
 
-With 192.0.2.10 and example.org the default [Splunk](https://help.splunk.com/en/splunk-enterprise/search/search-manual/10.4/specify-time-ranges/specify-time-modifiers-in-your-search) search is
-
-    index=* ("192.0.2.10" OR "example.org")
-
-Every Splunk batch starts with `index=*`. This searches the non-internal indexes available to your role. Replace the wildcard with a narrower index name when appropriate. Time modifiers follow the index, and IOC terms stay grouped together. Copy and run each batch separately.
-
-The corresponding [Kibana KQL](https://www.elastic.co/docs/reference/query-languages/kql) search is
-
-    ("192.0.2.10" OR *example.org*)
-
-Check the selected indexes, default searchable fields and tokenization before running the queries. Elastic domain patterns require leading wildcards and can match parts of unrelated hostnames. These searches can be expensive on large data sets.
-
-## IOC Intelligence
-
-The first result shows a verdict and the reason. Expand the source details for dates, coverage and evidence.
-
-- **Malicious** means an exact match in the active Phishing.Database URL snapshot or ESET Research malware sample hashes, with no historical warning.
-- **Suspicious** flags other list hits, including parent domains, historical matches and community reports, or positive detections or abuse confidence in a live or supplied report.
-- **Unknown** means evidence is insufficient. No match, missing data, unsupported types and unavailable sources never establish safety.
-- **Checking** appears while reputation evidence is pending. The verdict may update as more sources respond.
-
-
-**Sender email** accepts plain or defanged addresses. The full address is never posted as text. Stop Forum Spam receives a deterministic MD5 digest of that address via Cloudflare. A digest can identify an address and should be treated as sensitive. Enabled sources check the public domain and can check its first resolved public IP. Expand **All sender checks** for the 29 fields covering domain reputation, registration, DNS, published policies, the provider, username clues, brand similarity, team history and network context. These checks cannot authenticate the sender or verify delivery of a message. Domain age and organization may be unavailable when the registry and VirusTotal lack data. A local copy of the [disposable domain list](https://github.com/disposable/disposable-email-domains) is included with its MIT license.
-
-**Exact address** runs two independent checks after Analyze. The browser compares a SHA-256 digest with a daily snapshot of the [Sefinek list](https://github.com/sefinek/Blacklisted-Emails) distributed with its MIT license. The [Stop Forum Spam lookup](https://www.stopforumspam.com/usage) uses a POST request with the exact address hash to check forum and blog reports. See the [license](https://www.stopforumspam.com/license) and [privacy information](https://www.stopforumspam.com/gdpr). Both checks preserve case, dots and plus tags in the mailbox, and normalize the domain. Reports are signals for review. A miss has limited coverage. An address can be spoofed. Disable either source independently under Settings. The forum lookup uses its own Durable Object with a 30-per-minute cap and a conservative 20,000-per-day cap.
-
-Published SPF and DMARC settings describe policy. They are separate from reported message authentication. The provider country is the service's country. A role alias or an unusual-looking username is a clue only. The sender view compares exact URL hosts locally using Phishing.Database and TweetFeed snapshots under **Full URL lists**. A match can involve a shared host. Community reports over 30 days old and outdated snapshots are historical context only. The optional [Cert Spotter](https://sslmate.com/help/reference/ct_search_api_v1) lookup receives the public sender domain, with up to four unexpired certificate validity periods shown from the first page. Older logs can be opened on crt.sh.
-
-**Email headers** is closed by default after entering a sender. Paste only the header block. Parsing happens locally, and an optional gateway ID selects the first matching Authentication-Results field. Pasted reports can be forged. Check them against the trusted receiving system. The newest Received line may identify a public relay, which can differ from the origin. Only **Check relay IP** sends that address to enabled VirusTotal, IPinfo and AbuseIPDB services.
-
-**Settings → Team sender history** accepts an authorized Microsoft Defender EmailEvents CSV, a MISP event or attribute JSON export, or CSV with sender or email and optional date, verdict, action and campaign columns. The limit is 5 MB and 50,000 rows. Records stay in this tab until replaced, removed, cleared or reloaded. The comparison preserves the local part, including case and plus tags, and normalizes domain case. A flagged record means the visible sender appeared in a flagged event or detection attribute. That address could have been spoofed. No team export or mailbox is uploaded.
-
-Use Alt+1, enter an indicator and choose **Analyze**. Choosing one candidate from a list also starts a lookup. **Use public data only.** VirusTotal can scan queried indicators and add them to its public dataset. Never paste passwords, keys or confidential case details. To work locally, turn off all live sources in Settings before analyzing. The app performs local classification and starts eligible, enabled requests together. Each card has independent status. An HTTP 429 indicates a quota limit. A missing report, authentication failure, timeout or unavailable response provides no detection count. Retrieval time describes the lookup. Source analysis dates may be unknown.
-
-Select a provider link beside its result to open the record in a new tab. You can also paste a single VirusTotal v3, AbuseIPDB v2 or IPinfo JSON report into the indicator box for local inspection. Pasted reports stay in the browser.
-
-**Domains and URL hosts** show the registered organization when available, the TLS certificate subject, issuer and dates from VirusTotal, and current A and AAAA answers from Google DNS. Additional IPs observed by VirusTotal can be historical. With DNS and IPinfo enabled, the first eligible public address is checked with IPinfo for network context. A shared hosting network or certificate does not establish site ownership.
-
-**File hashes** show the name, product, signature status, signer and signing date when VirusTotal supplies them. Expand **Signature & file details** for certificate chains, timestamp countersigners and version metadata. **Other names** starts closed and supports search. The Worker returns up to 100 alternate names within a 12,000-character limit and omits unsafe strings. Signing and certificate status are separate observations. Neither proves that a file is safe.
-
-**Automatic checks** use the selected public indicator and enabled sources. IPinfo Lite checks the live service first. If it fails or takes more than four seconds, the app checks local ranges when enabled. The summary labels the source for each location. Country comes from IPinfo first, then GeoJS or DB-IP if unavailable. GeoJS provides city and region when its country agrees with the displayed country. Expand **Sources** to compare records, including any conflicting locations. DB-IP uses local range files. Network ownership and location do not affect the verdict. The three IPv4 feeds may overlap. Treat each listing as evidence tied to its source and date. Feed matches cannot substitute for VirusTotal engine verdicts or AbuseIPDB confidence scores.
-
-### Provider boundaries
-
-| Provider | What the app can show | Access, quotas and reuse |
-| --- | --- | --- |
-| [DB-IP Lite](https://db-ip.com/) | Country, ASN, network name and associated address range for IPv4 and IPv6. The browser searches a shared file from this site without transmitting the address. | The build converts [country](https://db-ip.com/db/download/ip-to-country-lite) and [ASN](https://db-ip.com/db/download/ip-to-asn-lite) CSVs to a compressed index, using the current or previous month. Redeploy to refresh it. Retain [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) attribution. |
-| [GeoJS](https://www.geojs.io/docs/v1/endpoints/geo/) | One request with the selected eligible public IP. Estimated city, region, country and network depend on coverage. | Keyless public service subject to [GeoJS terms](https://www.geojs.io/tos/) and availability. |
-| [IPsum](https://github.com/stamparm/ipsum) | The browser checks a public IPv4 address against a shared snapshot served by this site. The build fetches the published list from GitHub. No indicator is sent for this check. No match cannot establish safety. | Unlicense. Results show the snapshot date and flag data older than 72 hours. |
-| [HaGeZi TIF Mini](https://github.com/hagezi/dns-blocklists) | Checks the hostname and parent domains up to the registrable domain, respecting private suffixes. | GPL-3.0. Original list and license are distributed unchanged. Older results are marked historical after the source refresh interval. |
-| [TweetFeed](https://github.com/0xDanielLopez/TweetFeed) | Exact hostname, full URL, MD5 and SHA-256 matches in the annual community feed. Includes the latest report day and available tags. | CC0-1.0. Community reports can be inaccurate. |
-| [Phishing.Database](https://github.com/Phishing-Database/Phishing.Database) | Exact full URL matches from the active phishing list at collection time. | MIT. The source date uses the publisher's modification time when available and collection time otherwise. |
-| [ESET Research](https://github.com/eset/malware-ioc) | Matches published sample MD5, SHA-1 and SHA-256 values from malware investigations. The source date is the repository revision date. | BSD-2-Clause. Only valid digests from the sample lists are indexed. |
-| [CIRCL hashlookup](https://www.circl.lu/services/hashlookup/) | The Worker checks a single MD5, SHA-1 or SHA-256 digest after Analyze. The result shows additional known-file context and suppresses matching VirusTotal names, aliases and product details. | CIRCL hashlookup (CC BY 4.0). A score of 50 is neutral. This score and the presence or absence of a record do not affect the verdict. |
-| [IPinfo Lite live](https://ipinfo.io/lite) | The browser sends one public IPv4 or IPv6 address to the toolkit's Cloudflare Worker. It requests country, continent, ASN, network operator and AS domain from IPinfo Lite. | The [Lite API](https://ipinfo.io/developers) offers unlimited requests. Worker limits still apply. IP data by [IPinfo](https://ipinfo.io/), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Keep attribution and license when reusing the data. |
-| [IPinfo Lite ranges](https://ipinfo.io/) | The browser looks up country, continent, ASN, organization and network in a dated file from this site. This check sends no IP to IPinfo. The CSV omits AS domain and city. | [IPinfo Lite license](https://ipinfo.io/lite), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Daily build checks the [Alice39s reduced CSV](https://github.com/Alice39s/ipinfo-csv-lite) and gzip checksums against the mirror's release manifest and converts the data to IPv4 and IPv6 indexes distributed under the same license. Checksums verify consistency with the mirror. The data has not been independently verified against an account-only upstream download. Retain date, attribution and license when reusing it. |
-| [CINS Army](https://cinsscore.com/) | Exact IPv4 membership in the public suspicious activity list. The timestamp records collection by the build. | The source permits parsing and reuse of its [text list](https://cinsscore.com/list/ci-badguys.txt). The numerical CINS score is unavailable. |
-| [Feodo Tracker](https://feodotracker.abuse.ch/blocklist/) | Exact IPv4 matches against historical botnet infrastructure. The records can be much older than the download. Check last online and latest observation before drawing conclusions. | [abuse.ch CC0 terms](https://abuse.ch/terms-of-use/). Feodo Tracker and AbuseIPDB are separate services. |
-| [Google Public DNS](https://developers.google.com/speed/public-dns/docs/doh/json) | One PTR query for the selected eligible public IP or up to five JSON GET requests for A, AAAA, MX, TXT and CNAME records of the selected hostname. No follow-up IP lookups. | No key. Google's [rate guidance](https://developers.google.com/speed/public-dns/docs/isp) lists 1,500 queries per second per IPv4 address or IPv6 /64. Shared networks can be throttled. Follow [service terms](https://developers.google.com/speed/public-dns/terms). |
-| Registry RDAP | One GET for the registrable domain under .com, .net or .org. Other suffixes use an ICANN Lookup link. Registration events, status, nameservers, DNSSEC and contact fields depend on the registry response. | Public access without a token. Check the [IANA registry](https://data.iana.org/rdap/dns.json), [Verisign terms](https://www.verisign.com/legal-center/rdap-terms) and [Public Interest Registry notices](https://rdap.publicinterestregistry.org/rdap/domain/example.org). These services restrict bulk automation and unsolicited marketing. Throttling varies, with no guaranteed request allowance. |
-| VirusTotal | The Worker queries eligible public IPs, domain names, URL hosts and MD5, SHA-1 or SHA-256 file hashes by default. The summary shows engine counts, analysis date and available file or host details. SHA-512 stays local. | [Public API limits](https://docs.virustotal.com/reference/public-vs-premium-api) are 4 requests per minute and 500 per day across visitors. [Query disclosure](https://docs.virustotal.com/reference/ip-info) covers scanning and community visibility. [Service terms, section 3](https://cloud.google.com/terms/secops/service-terms) restrict public results and third-party access without specific rights. |
-| AbuseIPDB | For eligible public IPs, the Worker retrieves the confidence score and number of reports over 90 days. | The [v2 check API](https://docs.abuseipdb.com/api/v2) has a shared account quota. [Usage terms](https://www.abuseipdb.com/legal) restrict public redistribution without permission. |
-
-The daily build uses the same network-data command as local development. After three transient failures downloading the phishing list, the build can retain the previously published index for up to 48 hours from its source date. It validates the license, format, row count and date before reuse. Domain, URL and file hash lists can be disabled separately in Settings. The browser downloads shared files from this site and compares indicators locally. The TweetFeed and Phishing.Database indexes store SHA-256 digests of normalized indicators and flag data over 72 hours old. SHA-512 is identified locally only. A missing match never proves an indicator safe.
-
-**Domain only** is the default for URLs. Select **Full public URL** for separate exact matches including the scheme and case-sensitive path after browser URL normalization. Sensitive addresses, including those with credentials, queries or fragments, skip full URL checks. Enabled DNS and registry services can receive the eligible hostname or registrable domain. No API identifier is treated as an undocumented GUI report ID. See the [VirusTotal URL identifier specification](https://docs.virustotal.com/reference/url). The browser never fetches a submitted URL. Sensitive URLs remain local apart from eligible hostname analysis. A registrant, registrar, hosting provider and website operator may all differ. IP metadata cannot establish a person's physical location. A signature with no available evidence remains unknown.
-
-The site does not accept visitor API keys. When enabled, Stop Forum Spam receives the address digest described above. After Analyze, VirusTotal, AbuseIPDB, CIRCL and IPinfo via Cloudflare, GeoJS, reverse DNS and eligible domain lookups disclose the applicable IP, hostname or supported file hash to the enabled services. To keep all indicator checks in your browser, turn off every switch under **Settings → Live lookups** before analyzing. Local checks still download shared files from this site. External report links open only when selected. Provider access may fail due to quotas, network filtering, redirects or CORS. Check provider terms before reusing or sharing records.
-
-## CyberChef
-
-Alt+2 opens **CyberChef**, a local recipe workspace inspired by [GCHQ CyberChef](https://github.com/gchq/CyberChef). This toolkit implements a subset of operations independently. Search for an operation and add it to the recipe. Reorder, disable or remove steps to change the output. Auto Bake updates as you edit, or turn it off and select Bake. Auto detection is heuristic. Override the operation and character set when a string could be hexadecimal or Base64. PowerShell `-enc` and `-EncodedCommand` arguments use UTF-16LE. The decoder does not execute commands. Nested decoding stops after at most five layers. Check the input and output before exporting. Removing NUL targets U+0000 and leaves literal `\x00` text alone. Sending extracted indicators to Sweep replaces that tool's input without invoking Intelligence.
-
-## State and network checks
-
-- The app keeps investigation state in memory. **Clear All** cancels active work and clears tool inputs and results while retaining the current theme and source switches. Clear clipboard contents and downloaded files separately if needed.
-- Settings changes last for the current page session. The app writes no preferences and honors previously disabled sources from older versions on load. A legacy opt-out for either GeoJS or IPinfo disables live IPinfo lookups on load.
-- The Worker’s `/v1/circl` endpoint sends just the algorithm and digest to CIRCL, with no API credentials. It verifies the returned digest before forwarding selected fields. Only a confirmed miss for that hash is shown as **No match**. Other failures appear separately.
-- The Worker’s `/v1/reputation` endpoint accepts a single normalized public IP, eligible hostname or supported file hash with its type and selected providers. It returns aggregate counts, scores, dates and provider status. For an IP, the Worker can also return an organization from VirusTotal WHOIS and a certificate common name and observation date. These fields use the existing response without contacting the investigated host. A certificate can be historical or shared. Its name does not establish ownership. The IPinfo card shows the network operator and country together. URL paths, query strings, files and complete logs are excluded.
-- Live IPinfo requests use a plain-text POST to `https://soc-toolkit-backend.faisal-alkherayef.workers.dev/v1/ipinfo`. The body contains only the normalized public IP. The browser omits credentials and referrer, checks the returned IP against the request and displays only selected fields. The Worker uses its encrypted `IPINFO_API_KEY` secret to authenticate with IPinfo. GitHub Pages hosts the frontend separately.
-- Never place provider credentials in source, `VITE_*` variables, workflow secrets injected into frontend assets, URLs, logs or test fixtures. Use synthetic examples. Clear site storage before a manual test, inspect Network and Application in browser developer tools, and confirm that typing, opening tools, decoding and generating queries produce no external indicator requests.
-- Validate that private and special-use IPs produce no provider lookups. With a synthetic public domain, inspect only enabled request destinations after Analyze. Reset during a request and check that a delayed response cannot repopulate the cards. Review downloads before sharing them.
+- Confirm typing, decoding, extracting and generating searches make no external indicator requests. Test private and special-use addresses, disabled lookups, cancellation and clearing during a pending request.
+- Compare email results with and without the fictional headers above. Inspect browser network requests to verify that the header block and team history stay local.
+- Refresh `#intelligence`, `#decoder` and `#sweep`. Check keyboard navigation, narrow screens, clipboard fallback, batch sizes and time bounds. The address bar should contain only the route after navigation.
+- Validate generated searches against the field types, permissions and time picker of an authorized SIEM before relying on matches.
 
 ## Deployment
 
-The public repository [Faisal-ALkh/SOC-Toolkit](https://github.com/Faisal-ALkh/SOC-Toolkit) publishes the validated production build through GitHub Actions. To reproduce the deployment, follow these steps.
+### GitHub Pages
 
-1. Place the project files at the root of that repository, including `.github/workflows/pages.yml` and `package-lock.json`. Exclude local dependencies, generated builds, test artifacts and credentials.
-2. Under **Settings → Pages → Build and deployment**, select **GitHub Actions**. Push the reviewed source to `main` or manually run the workflow on that branch. See [GitHub Pages hosting](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages) and [custom workflows](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
-3. Pull requests validate without deployment. On the designated repository's main branch, the workflow checks lint, unit tests, types, production build, asset paths and Chromium tests before uploading `dist/`. Only the deploy job receives Pages and identity-token write permissions.
-4. Follow the deployment environment link only after success. Verify that JS, CSS, fonts and lazy worker bundles load under `/SOC-Toolkit/`. Refresh `#sweep`, `#intelligence` and `#decoder`, test a small sweep, and confirm that the address bar contains only the route name after navigation. Hash-based routing requires no Pages fallback server.
+In **Settings → Pages → Build and deployment** choose **GitHub Actions**. The [workflow](.github/workflows/pages.yml) validates pull requests and publishes `dist/` from `main` in [Faisal-ALkh/SOC-Toolkit](https://github.com/Faisal-ALkh/SOC-Toolkit) after lint, tests, data preparation, type checks, build, asset verification and Chromium checks pass. Only the deployment job receives Pages and identity-token write permissions. Forks must update both repository conditions and any changed project paths.
 
-Deploy [the backend](backend/cloudflare.mjs) separately with `wrangler deploy` from the project root. The [configuration](wrangler.toml) registers the SQLite-backed RateLimiter Durable Object and binds it to `RATE_LIMITER`. Keep the migration history when updating the Worker. A missing binding disables both reputation providers. Configure `IPINFO_API_KEY`, `VT_API_KEY` and `ABUSEIPDB_API_KEY` set as encrypted secrets for the applicable services. Verify redistribution rights for your intended audience before enabling each integration. A missing credential leaves the corresponding live source unavailable. The Worker accepts plain-text POSTs with the `https://faisal-alkh.github.io` origin. This limits browser access but does not authenticate clients. The Durable Object enforces a rolling 60-second window of four calls per distinct authorized VirusTotal credential and twelve calls for AbuseIPDB. Each VirusTotal slot also has a separate budget of 500 reservations per UTC day. With four distinct authorized secrets (`VT_API_KEY`, `VT_API_KEY2`, `VT_API_KEY3` and `VT_API_KEY4`), the Worker rotates after each reservation and skips unavailable or exhausted slots. The cursor persists across idle hours and UTC days. The combined budget is up to 16 per rolling minute and 2,000 per UTC day. Reservations include failed attempts. These counters cannot account for activity elsewhere or reconstruct usage before deployment. Duplicate and missing credentials add no capacity. The Worker suspends rejected credentials for an hour and respects provider-wide rate limits across all slots. An HTTP 429 pauses the whole provider without retrying the request. It stores only timestamps, quota counters and numeric slots for rate limiting. Diagnostics record the slot number and HTTP status without the key or indicator. Each Worker isolate also limits IPinfo to 120 calls and CIRCL to 60 calls per minute. The providers enforce account quotas. Visitors share those quotas and can exhaust them. Local development and forks fall back to local ranges by default. To self-host live lookups, change the Worker origin and the endpoint in `src/providers.ts` and `index.html`.
+The workflow also accepts manual runs and schedules a refresh at 05:37 UTC. A failed validation leaves the last deployment in place.
 
-The workflow also requests a daily refresh at 05:37 UTC. If both DB-IP downloads fail on a scheduled run, the last published index may be reused for up to 95 days from the start of its edition month. An invalid or incomplete IPsum snapshot blocks the release. The previous deployment remains available. The CINS and Feodo snapshots are optional. When one is unavailable, other checks continue. Check the displayed data dates, especially if scheduled runs are paused.
+- Scheduled builds can reuse a validated DB-IP edition for up to 95 days from its edition month. Invalid IPsum data blocks release. CINS and Feodo snapshots are optional.
+- After three transient download failures, the phishing index can fall back to a validated release up to 48 hours old. Sefinek can reuse a validated prior snapshot. With no usable snapshot, that check becomes unavailable.
+- IPsum, TweetFeed, Phishing.Database and Sefinek flag snapshots older than 72 hours. Check the displayed dates when scheduled builds pause.
 
-## Extend and test
+### Cloudflare Worker
 
-- **New tool.** Add a React component under `src/`. Register its ID, title, description and Lucide icon in `pages` in `main.tsx`. Update the navigation, dashboard slices, keyboard indices and keyed reset wiring there. Use `useJob` in `ui.tsx` and a handler in `jobs.ts` for bounded expensive work. Keep investigative state inside the keyed component.
-- **New provider.** First verify licensing, quotas, permitted disclosures, identifiers and browser support. Add a source switch in `config.ts` and `settings.tsx`. Extend `plan` in `providers.ts` with a fixed trusted origin, the smallest validated input and an abortable existing-report GET. Add the exact origin to `connect-src` in `index.html` when needed. Keep unsupported services link-only. Render only documented fields. Add isolated success, malformed result, timeout, quota, cancellation and ineligible-input fixtures.
-- **Query changes.** `ioc.ts` classifies and deduplicates. `time.ts` resolves bounds. `query.ts` batches the selected rows and applies platform-specific output rules. `Sweep.tsx` handles review and `codec.ts` handles byte and text operations.
-- **Validation scope.** Unit and browser tests use synthetic inputs. Generated strings must be checked against local field types and access rules in a separately authorized SIEM. Fixture results cannot establish actual provider data, licensing or live browser access.
+Deploy the [Worker](backend/cloudflare.mjs) separately from Pages. [wrangler.toml](wrangler.toml) binds `RATE_LIMITER` to the SQLite-backed `RateLimiter` Durable Object. Keep its migration history. The binding is required for VirusTotal, AbuseIPDB and Stop Forum Spam.
 
-## Verification report
+1. For a new deployment, configure the Worker name, allowed browser origin in [backend/worker.mjs](backend/worker.mjs), API endpoint in [src/providers.ts](src/providers.ts) and `connect-src` in [index.html](index.html). The hosted app uses `https://faisal-alkh.github.io`. Origin filtering alone cannot authenticate a client.
+2. Check access and redistribution rights for the intended audience. Store provider credentials as encrypted Worker secrets using the Cloudflare dashboard or `wrangler secret put`. Never put secrets in source, `VITE_*` variables, frontend builds, URLs, logs or fixtures.
+3. Run `wrangler deploy` from the project root with an authenticated Wrangler installation. Verify the binding and test each enabled source from the configured frontend. Visitors share the deployment's provider quotas.
 
-The Windows build passed TypeScript, ESLint, the unit and browser tests. Coverage includes opt-in time ranges, batch partitioning to 10,000 indicators, the Riyadh example, DST boundaries, keyboard navigation, an emulated 375-pixel viewport, clipboard fallback, pasted CSV, cancellation, storage and network behavior.
+The Worker accepts plain-text POST requests. It handles `/v1/reputation` for VirusTotal and AbuseIPDB, `/v1/ipinfo` for a single public IP, `/v1/circl` for a supported file hash and `/v1/forum-spam` for an email digest.
 
-Live provider checks used public test addresses and example domains for IPinfo Lite, GeoJS, IPsum, Google Public DNS and registry RDAP. Browser tests use fixtures for live IPinfo responses, quota handling and supplied report fields. Local IPinfo Lite lookups use the matching IPv4 or IPv6 database from this site. The backend was checked with a public DNS address, an example domain and the SHA-256 digest of an empty file. Queries were checked as generated text only. Safari, Firefox and physical mobile devices remain unverified.
+| Service | Worker secrets | Limits enforced by the toolkit |
+| --- | --- | --- |
+| VirusTotal | `VT_API_KEY`, optionally `VT_API_KEY2`, `VT_API_KEY3` and `VT_API_KEY4` | Four reservations per rolling 60 seconds and 500 per UTC day for each distinct authorized credential. |
+| AbuseIPDB | `ABUSEIPDB_API_KEY` | 12 reservations per rolling 60 seconds. |
+| Stop Forum Spam | None | 30 per rolling 60 seconds and a conservative 20,000 per rolling 24 hours. |
+| IPinfo | `IPINFO_API_KEY` | 120 per minute per Worker isolate. |
+| CIRCL | None | 60 per minute per Worker isolate. |
 
-Review the third-party notices in public/THIRD-PARTY-NOTICES.txt when distributing the build. The static archive contains the contents of dist/ and expects to be served at /SOC-Toolkit/. The source archive includes the workflow and tests. Neither archive includes local dependency folders, access credentials or test artifacts.
+The [limiter](backend/limiter.mjs) rotates VirusTotal credentials in round-robin order after each reservation. It remembers the next slot across idle hours and UTC day changes. Missing, duplicate, paused and exhausted credentials are skipped. Four distinct eligible credentials give the Worker a ceiling of 16 reservations per rolling minute and 2,000 per UTC day. Actual availability depends on the provider and usage outside this Worker.
+
+Failed attempts consume reservations. An authentication rejection pauses that credential for an hour. For VirusTotal, AbuseIPDB and Stop Forum Spam, HTTP 429 pauses requests to that service across the deployment. The Worker does not retry the request. The limiter persists counters, timestamps and numeric slots. VirusTotal diagnostics log the slot number and HTTP status without the credential or indicator.
+
+## Contributing
+
+- Register tools, navigation and keyboard shortcuts in [main.tsx](src/main.tsx). Keep session state inside the resettable component and use [jobs.ts](src/jobs.ts) for bounded background work.
+- For a provider, add the source switch in [config.ts](src/config.ts) and [settings.tsx](src/settings.tsx). Define a trusted destination, validate the smallest required input, support cancellation and update the content security policy when needed. Test malformed responses, timeouts, quotas and ineligible indicators.
+- For search changes, review [classification](src/ioc.ts), [time ranges](src/time.ts), [query rendering](src/query.ts) and [the sweep interface](src/Sweep.tsx). Keep test fixtures synthetic and exclude build output, dependencies, credentials and test artifacts from commits.
