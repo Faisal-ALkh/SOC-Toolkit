@@ -343,6 +343,7 @@ function liveEvidence(
   if (!result || typeof result !== "object" || Array.isArray(result))
     return unavailable();
   const d = result as Record<string, unknown>;
+  if (d.status === "unauthorized") throw Error("Authentication failed");
   if (d.status === "limited") throw Error("Quota exceeded");
   if (d.status === "unknown") throw Error("No report");
   if (provider === "vt" && d.status === "incomplete")

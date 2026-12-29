@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { reserve, pause } from "./limiter.mjs";
+import { bounded } from "./worker.mjs";
 const endpoint = "https://soc.example.org/v1/reputation";
 const origin = "https://faisal-alkh.github.io";
 const env = { VT_API_KEY: "vt-fixture", ABUSEIPDB_API_KEY: "abuse-fixture" };
@@ -25,11 +27,22 @@ const expected = {
   date: 1700000000,
 };
 async function fresh(t, responder) {
+  const states = {};
+  const RATE_LIMITER = {
+    getByName(name) {
+      const state = (states[name] ??= {});
+      return {
+        reserve: (provider, slots) =>
+          reserve(state, provider, slots, Date.now()),
+        pause: (slot, reason, until) => pause(state, slot, reason, until),
+      };
+    },
+  };
   const worker = (
     await import("./worker.mjs?case=" + encodeURIComponent(t.name))
   ).default;
   const f = t.mock.method(globalThis, "fetch", responder);
-  async function post(payload, site = origin) {
+  async function post(payload, site = origin, bindings = env) {
     const body = JSON.stringify(payload);
     const headers = {
       Origin: site,
@@ -38,11 +51,47 @@ async function fresh(t, responder) {
     };
     return worker.fetch(
       new Request(endpoint, { method: "POST", headers, body }),
-      env,
+      { RATE_LIMITER, ...bindings },
     );
   }
   return { post, f };
 }
+test("VirusTotal cooldown preserves AbuseIPDB results and suppresses upstream error bodies", async (t) => {
+  let vtCalls = 0;
+  const { post } = await fresh(t, async (url) => {
+    if (url.startsWith("https://www.virustotal.com/")) {
+      vtCalls++;
+      return new Response(env.VT_API_KEY, {
+        status: 429,
+        headers: { "Retry-After": "120" },
+      });
+    }
+    return Response.json({
+      data: {
+        ipAddress: sample.value,
+        abuseConfidenceScore: 50,
+        totalReports: 23,
+      },
+    });
+  });
+  for (let i = 0; i < 2; i++)
+    assert.deepEqual(await (await post(sample)).json(), {
+      vt: { status: "limited" },
+      abuse: { status: "ok", score: 50, reports: 23, days: 90 },
+    });
+  assert.equal(vtCalls, 1);
+});
+test("Absent or blank AbuseIPDB secrets never trigger an outbound request", async (t) => {
+  const { post, f } = await fresh(
+    t,
+    async () => new Response(null, { status: 403 }),
+  );
+  for (const bindings of [{}, { ABUSEIPDB_API_KEY: "   " }]) {
+    const r = await post({ ...sample, vt: false }, origin, bindings);
+    assert.deepEqual(await r.json(), { abuse: { status: "unavailable" } });
+  }
+  assert.equal(f.mock.callCount(), 0);
+});
 test("Reputation validates the exact input, scope, origin and selected providers before fetch", async (t) => {
   const { post, f } = await fresh(t, () => {
     throw Error("should not call");
@@ -359,6 +408,63 @@ test("Quota, no report, mismatched identities and exceptions never become zero s
     });
   await check("unavailable", "unavailable");
   await check("unknown", "limited");
-  await check("unavailable", "limited");
+  await check("unauthorized", "limited");
   assert.equal(f.mock.callCount(), 5);
+});
+test("Three distinct credentials share a single rolling window across requests", async (t) => {
+  const seen = [];
+  const { post } = await fresh(t, async (_, opts) => {
+    seen.push(opts.headers["x-apikey"]);
+    return new Response(null, { status: 404 });
+  });
+  const config = { ...env, VT_API_KEY2: "second", VT_API_KEY3: "third" };
+  const results = await Promise.all(
+    Array.from({ length: 6 }, async () =>
+      (await post({ ...sample, abuse: false }, origin, config)).json(),
+    ),
+  );
+  assert.deepEqual(seen, [env.VT_API_KEY, "second", "third", env.VT_API_KEY]);
+  assert.equal(results.filter((r) => r.vt.status === "limited").length, 2);
+});
+test("The budget expires at 60s and overlapping pauses cannot shorten it", () => {
+  const state = {};
+  for (let i = 0; i < 4; i++)
+    assert.equal(reserve(state, "vt", [0], 0).status, "ok");
+  assert.equal(reserve(state, "vt", [0], 59999).status, "limited");
+  assert.equal(reserve(state, "vt", [0], 60000).status, "ok");
+  pause(state, 0, "rate", 220000);
+  pause(state, 0, "rate", 130000);
+  assert.equal(reserve(state, "vt", [0], 140000).status, "limited");
+});
+test("AbuseIPDB auth pauses stay distinct and malformed VT data is contained", async (t) => {
+  const { post, f } = await fresh(t, async (url) =>
+    url.includes("abuseipdb")
+      ? new Response(null, { status: 401 })
+      : Response.json({}),
+  );
+  for (let i = 0; i < 2; i++)
+    assert.deepEqual(await (await post(sample)).json(), {
+      vt: { status: "unavailable" },
+      abuse: { status: "unauthorized" },
+    });
+  assert.equal(f.mock.callCount(), 3);
+});
+test("Missing binding fails closed; a stuck operation is aborted", async (t) => {
+  const { post, f } = await fresh(t, async () => Response.json({}));
+  assert.deepEqual(
+    await (
+      await post(sample, origin, { ...env, RATE_LIMITER: undefined })
+    ).json(),
+    { vt: { status: "unavailable" }, abuse: { status: "unavailable" } },
+  );
+  assert.equal(f.mock.callCount(), 0);
+  let signal;
+  assert.deepEqual(
+    await bounded((s) => {
+      signal = s;
+      return new Promise(() => {});
+    }, 15),
+    { status: "unavailable" },
+  );
+  assert.equal(signal.aborted, true);
 });

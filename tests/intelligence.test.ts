@@ -241,6 +241,35 @@ test("Live reputation handles independent detections, misses and limits without 
   assert.equal(verdict(classify(ip), invalid).label, "Unknown");
   assert.ok(invalid.every((p) => !p.data));
 });
+test("Provider authentication failures preserve the other provider's evidence", async (t) => {
+  const ip = "8.8.8.8";
+  const denied = { status: "unauthorized", message: "private-value" };
+  const responses = [
+    { vt: denied, abuse: { status: "ok", score: 64, reports: 20, days: 90 } },
+    {
+      vt: { status: "ok", malicious: 2, suspicious: 0, total: 90 },
+      abuse: denied,
+    },
+    { vt: denied, abuse: denied },
+  ];
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(responses.shift()),
+  );
+  const abuse = await retrieve(ip);
+  assert.equal(abuse[0].status, "Authentication failed");
+  assert.equal(abuse[1].data?.["Abuse confidence"], "64/100");
+  assert.match(verdict(classify(ip), abuse).reason, /AbuseIPDB/);
+  const vt = await retrieve(ip);
+  assert.equal(vt[1].status, "Authentication failed");
+  assert.equal(vt[0].data?.["Malicious engines"], "2 / 90");
+  assert.match(verdict(classify(ip), vt).reason, /VirusTotal/);
+  const neither = await retrieve(ip);
+  assert.ok(
+    neither.every((p) => p.status === "Authentication failed" && !p.data),
+  );
+  assert.equal(verdict(classify(ip), neither).label, "Unknown");
+  assert.doesNotMatch(JSON.stringify([abuse, vt, neither]), /private-value/);
+});
 test("Metadata-only records do not count as clean scans", async (t) => {
   t.mock.method(globalThis, "fetch", async () =>
     Response.json({
