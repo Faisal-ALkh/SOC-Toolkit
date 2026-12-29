@@ -1,16 +1,35 @@
-// One shared window per provider. Only timestamps and numeric slot identifiers
-// are stored. No credentials, indicators or client identifiers enter storage.
+// A single Durable Object reserves all slots synchronously for each provider.
+// Only timestamps and numeric slots persist. The provider's 429 is global.
 export function reserve(state, provider, slots, now) {
-  const cap = provider === "vt" ? 4 : 12;
-  state.times = (state.times ?? []).filter((t) => t > now - 60000);
-  const eligible = slots.filter((n) => !(state.auth?.[n] > now));
+  const vt = provider === "vt";
+  const cap = vt ? 4 : 12;
+  const active = (t) => t > now - 60000;
+  // Old timestamps have no slot. Charge them to every window for their
+  // remaining lifetime, so upgrading cannot accidentally grant a fresh burst.
+  if (state.times) {
+    const legacy = state.times.filter(active);
+    state.windows = Array.from({ length: vt ? 3 : 1 }, () => [...legacy]);
+    delete state.times;
+    delete state.last;
+  }
+  state.windows ??= [];
+  const eligible = slots.filter(
+    (n) =>
+      Number.isInteger(n) &&
+      n >= 0 &&
+      n < (vt ? 3 : 1) &&
+      !(state.auth?.[n] > now),
+  );
   if (!eligible.length) return { status: "unauthorized" };
-  if (state.until > now || state.times.length >= cap)
-    return { status: "limited" };
-  const slot = eligible.find((n) => n > (state.last ?? -1)) ?? eligible[0];
-  state.last = slot;
-  state.times.push(now);
-  return { status: "ok", slot };
+  if (state.until > now) return { status: "limited" };
+  for (const slot of eligible) {
+    const window = (state.windows[slot] ?? []).filter(active);
+    if (window.length >= cap) continue;
+    window.push(now);
+    state.windows[slot] = window;
+    return { status: "ok", slot };
+  }
+  return { status: "limited" };
 }
 
 export function pause(state, slot, reason, until) {

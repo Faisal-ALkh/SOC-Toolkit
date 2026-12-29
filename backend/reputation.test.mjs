@@ -411,7 +411,7 @@ test("Quota, no report, mismatched identities and exceptions never become zero s
   await check("unauthorized", "limited");
   assert.equal(f.mock.callCount(), 5);
 });
-test("Three distinct credentials share a single rolling window across requests", async (t) => {
+test("Three distinct credentials each get four reservations, then stop before fetch", async (t) => {
   const seen = [];
   const { post } = await fresh(t, async (_, opts) => {
     seen.push(opts.headers["x-apikey"]);
@@ -419,12 +419,67 @@ test("Three distinct credentials share a single rolling window across requests",
   });
   const config = { ...env, VT_API_KEY2: "second", VT_API_KEY3: "third" };
   const results = await Promise.all(
-    Array.from({ length: 6 }, async () =>
+    Array.from({ length: 14 }, async () =>
       (await post({ ...sample, abuse: false }, origin, config)).json(),
     ),
   );
-  assert.deepEqual(seen, [env.VT_API_KEY, "second", "third", env.VT_API_KEY]);
+  assert.deepEqual(
+    seen,
+    [env.VT_API_KEY, "second", "third"].flatMap((key) => Array(4).fill(key)),
+  );
   assert.equal(results.filter((r) => r.vt.status === "limited").length, 2);
+  assert.doesNotMatch(JSON.stringify(results), /vt-fixture|second|third/);
+});
+test("Blank and duplicate credentials cannot multiply capacity", async (t) => {
+  const { post, f } = await fresh(
+    t,
+    async () => new Response(null, { status: 404 }),
+  );
+  const bindings = {
+    ...env,
+    VT_API_KEY2: "  " + env.VT_API_KEY,
+    VT_API_KEY3: "  ",
+  };
+  for (let i = 0; i < 5; i++) {
+    const data = await (
+      await post({ ...sample, abuse: false }, origin, bindings)
+    ).json();
+    assert.equal(data.vt.status, i < 4 ? "unknown" : "limited");
+  }
+  assert.equal(f.mock.callCount(), 4);
+});
+test("Per-slot windows release only expired reservations and retain provider cooldowns", () => {
+  const state = {};
+  const next = (t) => reserve(state, "vt", [0, 1, 2], t);
+  for (let i = 0; i < 12; i++)
+    assert.equal(next(i * 1000).slot, Math.floor(i / 4));
+  assert.equal(next(59999).status, "limited");
+  assert.equal(next(60000).slot, 0);
+  assert.equal(next(60000).status, "limited");
+  pause(state, 0, "auth", 160000);
+  assert.equal(next(64000).slot, 1);
+  pause(state, 1, "rate", 150000);
+  assert.equal(
+    reserve(JSON.parse(JSON.stringify(state)), "vt", [0, 1, 2], 120000).status,
+    "limited",
+  );
+  assert.equal(next(150000).slot, 1);
+  assert.equal(next(160000).slot, 0);
+});
+test("Upgrade preserves active timestamps and cooldowns without a fresh burst", () => {
+  const state = { times: [10, 20, 30, 40], last: 0, until: 60015 };
+  const next = (t) => reserve(state, "vt", [0, 1, 2], t);
+  assert.equal(next(100).status, "limited");
+  assert.equal(next(60010).status, "limited");
+  assert.deepEqual(
+    [next(60015).slot, next(60015).slot, next(60015).slot],
+    [0, 1, 2],
+  );
+  assert.equal(next(60019).status, "limited");
+  assert.equal(next(60020).slot, 0);
+  const abuse = { times: Array(12).fill(0) };
+  assert.equal(reserve(abuse, "abuse", [0], 59999).status, "limited");
+  assert.equal(reserve(abuse, "abuse", [0], 60000).status, "ok");
 });
 test("The budget expires at 60s and overlapping pauses cannot shorten it", () => {
   const state = {};
