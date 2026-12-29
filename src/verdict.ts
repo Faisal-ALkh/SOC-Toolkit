@@ -1,5 +1,7 @@
 import type { Row } from "./ioc";
 import type { Card } from "./providers";
+import type { HeaderAnalysis } from "./headers";
+import type { SenderRecord } from "./teamIntel";
 
 export const reputationFeeds = [
   "IPsum",
@@ -119,7 +121,12 @@ function supplied(cards: Card[]): Verdict {
 
 const countLists = (n: number) => n + (n === 1 ? " list" : " lists");
 
-export function verdict(row: Row, cards: Card[]): Verdict {
+export function verdict(
+  row: Row,
+  cards: Card[],
+  headers?: HeaderAnalysis,
+  team?: SenderRecord,
+): Verdict {
   if (cards.some((x) => x.name.endsWith(" · supplied report")))
     return supplied(cards);
   if (cards.some((x) => x.status === "Ineligible address or name"))
@@ -162,11 +169,42 @@ export function verdict(row: Row, cards: Card[]): Verdict {
       dns = get("Google Public DNS"),
       vt = get("VirusTotal · live");
     const signals: string[] = [];
+    const history = get("URL history");
+    if (team?.flagged)
+      signals.push(
+        "Team history flags " +
+          team.flagged +
+          " record" +
+          (team.flagged > 1 ? "s" : "") +
+          " with this From address.",
+      );
+    if (headers?.warnings.length)
+      signals.push(
+        headers.warnings.find((s) => s.includes("DMARC")) ||
+          headers.warnings[0],
+      );
     const detections = Number.parseInt(vt?.["Malicious engines"] ?? "0", 10);
     if (liveReasons.length) signals.push(...liveReasons);
-    for (const card of hits) signals.push(match(card)!);
+    const recent = hits.filter(
+      (x) =>
+        !x.data?.Freshness &&
+        (x.name !== "TweetFeed · domain" ||
+          Date.parse(x.data?.["Last reported"] || "") >=
+            Date.now() - 30 * 86400000),
+    );
+    for (const card of recent) signals.push(match(card)!);
     if (local?.["Brand impersonation"]?.startsWith("Possible "))
       signals.push(local["Brand impersonation"] + ".");
+    else if (local?.["Domain similarity"]?.startsWith("Possible "))
+      signals.push(local["Domain similarity"] + ". Verify the spelling.");
+    if (local?.["Username impersonation"]?.startsWith("Possible "))
+      signals.push(local["Username impersonation"] + " in the mailbox name.");
+    if (dns?.["Domain existence"]?.startsWith("Does not exist"))
+      signals.push("DNS reports that the sender domain does not exist.");
+    if (history?.["URL history"] === "Reported URL host" && !history.Freshness)
+      signals.push(
+        "This host appears in recent URL reports. Hosting may be shared.",
+      );
     if (
       get("Disposable Email Domains")?.["Disposable email"]?.startsWith(
         "Listed",
@@ -186,7 +224,7 @@ export function verdict(row: Row, cards: Card[]): Verdict {
     );
     if (score >= 80)
       signals.push("High abuse score on a related IP, which may be shared.");
-    const direct = hits.some(
+    const direct = recent.find(
       (x) =>
         !x.data?.Freshness &&
         ["Domain listed", "Exact match in community reports"].includes(
@@ -195,11 +233,16 @@ export function verdict(row: Row, cards: Card[]): Verdict {
     );
     const loading = cards.some((c) => c.status === "Loading");
     const note =
-      "Domain assessment only. The mailbox and message are unverified.";
+      headers && !headers.error
+        ? "Header claims are unverified. Confirm them with your mail gateway."
+        : "Sender unverified. Add email headers to check the reported authentication and reply address.";
     if (signals.length)
       return {
         label: detections >= 2 && direct ? "Malicious" : "Suspicious",
-        reason: signals.slice(0, 2).join(" "),
+        reason:
+          detections >= 2 && direct
+            ? [liveReasons[0], match(direct)].join(" ")
+            : signals.slice(0, 2).join(" "),
         note,
       };
     if (loading)
@@ -208,12 +251,28 @@ export function verdict(row: Row, cards: Card[]): Verdict {
         reason: "Checking the sender domain and mail policies…",
         note,
       };
+    const context = [
+      dns?.["Spoofing protection"]?.startsWith("Limited")
+        ? dns.DMARC === "Not published"
+          ? "No DMARC policy found."
+          : "Review the domain’s published mail policies."
+        : "",
+      local?.Username === "Random-looking pattern"
+        ? "The username looks random, which can also occur with legitimate aliases."
+        : "",
+      history?.Freshness || recent.length < hits.length
+        ? "Older reports exist for this host. Review Sources for dates."
+        : "",
+    ].filter(Boolean);
     return {
       label: "Unknown",
-      reason:
-        vt?.["Malicious engines"] || feeds.some((x) => x.data)
-          ? "No strong threat indicators found in the available checks."
+      reason: [
+        vt?.["Malicious engines"] ||
+        feeds.some((x) => x.data && !x.data.Freshness)
+          ? "No domain threats detected by the available checks."
           : "Insufficient domain reputation data.",
+        ...context,
+      ].join(" "),
       note,
     };
   }

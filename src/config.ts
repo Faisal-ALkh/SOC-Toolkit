@@ -34,6 +34,7 @@ export const sources = {
   geo: "GeoJS location & ASN",
   dns: "Google Public DNS",
   rdap: "Registry RDAP",
+  certs: "Cert Spotter · sender domains",
 };
 export type Source = keyof typeof sources;
 export const defaults = {
@@ -69,6 +70,7 @@ export function sessionDefaults(saved: string | null): Config {
     for (const name of Object.keys(sources) as Source[])
       if (old[name] === false) c[name] = false;
     if (!c.ipinfo || !c.geo) c.ipinfoLive = false;
+    if (!c.rdap || !c.dns || !c.domainLists) c.certs = false;
     if (!c.ipsum || !c.ipinfoLive || !c.database) {
       c.vtLive = false;
       c.abuseLive = false;

@@ -148,6 +148,91 @@ test("Private and unsupported indicators omit report links and disabled hash che
   expect(calls).toEqual([]);
 });
 
+test("Optional headers and exact team evidence remain local, relay checks require a click", async ({
+  page,
+}) => {
+  const network: string[] = [];
+  await intercept(page, async (route, url) => {
+    const body = route.request().postData() || "";
+    network.push(url.href + " " + body);
+    if (url.href === reputationURL.href) {
+      const req = JSON.parse(body);
+      return route.fulfill({
+        headers,
+        json: {
+          vt: req.vt
+            ? { status: "ok", malicious: 0, suspicious: 0, total: 90 }
+            : undefined,
+          abuse: req.abuse
+            ? { status: "ok", score: 9, reports: 1, days: 90 }
+            : undefined,
+        },
+      });
+    }
+    if (url.href === ipinfoURL.href)
+      return route.fulfill({
+        headers,
+        json: {
+          ip: body,
+          country: "United States",
+          country_code: "US",
+          as_name: "Test Network",
+        },
+      });
+    if (url.hostname === "dns.google")
+      return route.fulfill({ headers, json: { Status: 0, Answer: [] } });
+    if (url.hostname === "api.certspotter.com")
+      return route.fulfill({ headers, json: [] });
+    return route.fulfill({ headers, json: {} });
+  });
+  await page.goto("./#settings");
+  await page.locator(".teamImport summary").click();
+  await page.getByLabel("Local sender export").setInputFiles({
+    name: "local.csv",
+    mimeType: "text/csv",
+    buffer: Buffer.from(
+      "SenderFromAddress,ThreatTypes,Timestamp\nspecial.sender@example.org,Phish,2025-01-01",
+    ),
+  });
+  await expect(page.locator(".teamImport")).toContainText("1 address loaded");
+  await page.goto("./#intelligence");
+  await field(page).fill("special.sender[@]example.org");
+  const panel = page.locator(".mailExtras");
+  await expect(panel).toHaveJSProperty("open", false);
+  await panel.locator("summary").click();
+  const headersField = page.getByLabel("Email headers", { exact: true });
+  await headersField.fill("Bad headers");
+  await button(page, "Analyze").click();
+  await expect(page.locator(".intelInput [role=alert]")).toBeVisible();
+  expect(network).toHaveLength(0);
+  await headersField.fill(
+    "From: special.sender@example.org\nReply-To: other.sender@anotherdomain.com\nReceived: from privatehost.com [8.8.8.8] by mx.example.org\nAuthentication-Results: mx.example.org; spf=fail; dmarc=fail; dkim=none\n\nBODYMARKER",
+  );
+  await button(page, "Analyze").click();
+  await expect(page.locator(".intelVerdict h3")).toHaveText("Suspicious");
+  await expect(page.locator(".teamMatch")).toContainText("1 flagged");
+  await expect(page.locator(".mailReport")).toContainText("Reply-To");
+  await expect(page.locator(".mailReport")).not.toContainText("BODYMARKER");
+  await expect(page.locator(".intelVirus")).toContainText("0 / 90");
+  expect(network.join(" ")).not.toContain("8.8.8.8");
+  await button(page, "Check relay IP").click();
+  await expect(page.locator(".mailRelay")).toContainText("9/100");
+  expect(network.join(" ")).not.toMatch(
+    /special.sender|anotherdomain|privatehost|BODYMARKER|other.sender|Reply-To|dmarc=fail/i,
+  );
+  await page.setViewportSize({ width: 360, height: 760 });
+  await expect(page.locator(".intelSummary")).toBeVisible();
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth + 1,
+    ),
+  ).toBe(true);
+  await button(page, "Clear All").click();
+  await expect(headersField).toHaveCount(0);
+  await page.goto("./#settings");
+  await expect(page.locator(".teamImport")).not.toContainText("address loaded");
+});
+
 test("Default live checks wait for a log selection and send only its public hostname", async ({
   page,
 }) => {
@@ -1362,7 +1447,7 @@ test("Sender-only checks keep the mailbox private and scope related-IP enrichmen
   await page.goto("./#intelligence");
   await analyze(page, "confidential.tag+private[@]example[.]org");
   const details = page.locator(".emailChecks");
-  await expect(details.locator("[data-email-check]")).toHaveCount(15);
+  await expect(details.locator("[data-email-check]")).toHaveCount(27);
   await expect(details).toHaveJSProperty("open", false);
   await expect(page.locator(".emailOverview")).toContainText("13/100");
   await expect(page.locator(".emailOverview")).toContainText("Example Network");
@@ -1376,7 +1461,12 @@ test("Sender-only checks keep the mailbox private and scope related-IP enrichmen
   ]);
   expect(seen.join(" ")).not.toMatch(/confidential|private|@/i);
   await page.locator(".ipDisclosure a").click();
-  for (const label of ["Google Public DNS", "VirusTotal live", "Registry RDAP"])
+  for (const label of [
+    "Google Public DNS",
+    "VirusTotal live",
+    "Registry RDAP",
+    "Cert Spotter · sender domains",
+  ])
     await page.getByLabel(label, { exact: true }).uncheck();
   await page.goto("./#intelligence");
   const before = seen.length;

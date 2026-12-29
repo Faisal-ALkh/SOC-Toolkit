@@ -1,4 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { analyzeHeaders, type HeaderAnalysis } from "./headers";
+import { MailHeaders } from "./MailHeaders";
+import { teamSummary, type TeamData } from "./teamIntel";
 import { parseReport, ReportDetails, Searchable } from "./Reports";
 import {
   Search,
@@ -450,7 +453,13 @@ function Overview({
   );
 }
 
-function Assessment({ result }: { result: ReturnType<typeof verdict> }) {
+function Assessment({
+  result,
+  heading,
+}: {
+  result: ReturnType<typeof verdict>;
+  heading?: string;
+}) {
   const Icon = {
     Malicious: ShieldAlert,
     Suspicious: TriangleAlert,
@@ -461,12 +470,13 @@ function Assessment({ result }: { result: ReturnType<typeof verdict> }) {
     <div
       className="intelVerdict"
       data-verdict={result.label}
+      data-policy={heading?.startsWith("Limited") ? "limited" : undefined}
       role="status"
       aria-atomic="true"
     >
       <Icon aria-hidden />
       <div>
-        <h3>{result.label}</h3>
+        <h3>{heading || result.label}</h3>
         <p>{result.reason}</p>
         {result.note && <small>{result.note}</small>}
       </div>
@@ -557,7 +567,19 @@ function Source({ card: x, report }: { card: Card; report?: string }) {
     </section>
   );
 }
-export function Intel({ c, reset }: { c: Config; reset: () => void }) {
+export function Intel({
+  c,
+  reset,
+  team,
+}: {
+  c: Config;
+  reset: () => void;
+  team?: TeamData;
+}) {
+  const [pasted, setPasted] = useState("");
+  const [gateway, setGateway] = useState("");
+  const [headers, setHeaders] = useState<HeaderAnalysis>();
+  const extras = useRef<HTMLDetailsElement>(null);
   const [value, setValue] = useState(""),
     [scope, setScope] = useState("Domain only"),
     [row, setRow] = useState<Row>(),
@@ -565,6 +587,10 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
     [choices, setChoices] = useState<Row[]>([]),
     [error, setError] = useState("");
   const [attached, setAttached] = useState<ReturnType<typeof parseReport>>();
+  const emailInput =
+    value.length <= 512 &&
+    value.includes("@") &&
+    classify(value.trim()).type === "Email";
   const ref = useRef<AbortController | null>(null);
   // Settings can change while DNS is still waiting to start an IPinfo lookup.
   const enabled = (Object.keys(sources) as Source[])
@@ -573,11 +599,12 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
   useLayoutEffect(() => {
     if (ref.current) clear();
     return () => ref.current?.abort();
-  }, [enabled]);
+  }, [enabled, team]);
   function clear() {
     ref.current?.abort();
     ref.current = null;
     setAttached(undefined);
+    setHeaders(undefined);
     setCards([]);
     setRow(undefined);
     setError("");
@@ -654,6 +681,16 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
         return;
       }
     }
+    if (x.type === "Email" && pasted.trim()) {
+      const parsed = analyzeHeaders(pasted, x.value, gateway);
+      if (parsed.error) {
+        if (extras.current) extras.current.open = true;
+        setError(parsed.error);
+        return;
+      }
+      setHeaders(parsed);
+    }
+    if (extras.current) extras.current.open = false;
     const ctrl = new AbortController();
     ref.current = ctrl;
     setRow(x);
@@ -690,7 +727,18 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
       ? row.host
       : "[redacted]"
     : row?.value;
-  const result = row && verdict(row, cards);
+  const result = row && verdict(row, cards, headers, team?.get(row.value));
+  const emailResult = row?.type === "Email";
+  const heading =
+    emailResult && result?.label === "Unknown"
+      ? cards
+          .find((x) => x.name === "Google Public DNS")
+          ?.data?.["Spoofing protection"]?.startsWith("Limited")
+        ? "Limited spoofing protection"
+        : cards.find((x) => x.name === "Sender domain")?.data?.Provider
+          ? "Recognized email provider"
+          : "Sender unverified"
+      : undefined;
   const safeReport = restricted
     ? defang(indicator!) +
       " · Sensitive details omitted" +
@@ -733,6 +781,9 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
             value={value}
             onChange={(e) => {
               clear();
+              setPasted("");
+              setGateway("");
+              if (extras.current) extras.current.open = false;
               setValue(e.target.value);
               setScope("Domain only");
             }}
@@ -770,6 +821,57 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
             </button>
           </div>
         </div>
+        {emailInput && (
+          <details className="mailExtras" ref={extras}>
+            <summary>
+              Email headers{" "}
+              <span>
+                {pasted.trim() ? "Added · edit or remove" : "Optional"}
+              </span>
+            </summary>
+            <small>
+              Paste the original headers only. They stay in this tab. Check a
+              reported relay separately to share just its public IP.
+            </small>
+            <textarea
+              aria-label="Email headers"
+              value={pasted}
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="From, Reply-To, Received, Authentication-Results…"
+              onChange={(e) => {
+                clear();
+                setPasted(e.target.value);
+              }}
+            />
+            <div className="row">
+              <label>
+                Receiving gateway ID (optional)
+                <input
+                  maxLength={253}
+                  placeholder="Filter by authentication service ID"
+                  value={gateway}
+                  autoComplete="off"
+                  spellCheck={false}
+                  onChange={(e) => {
+                    clear();
+                    setGateway(e.target.value);
+                  }}
+                />
+              </label>
+              <button
+                onClick={() => {
+                  clear();
+                  setGateway("");
+                  setPasted("");
+                  if (extras.current) extras.current.open = false;
+                }}
+              >
+                Remove headers
+              </button>
+            </div>
+          </details>
+        )}
         {notice && (
           <small className="ipDisclosure" id={notice}>
             Use public indicators only. Change or disable lookup sources in{" "}
@@ -817,13 +919,20 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
                   : row.type + " · " + defang(indicator!)}
               </span>
             </div>
-            <Assessment result={result} />
+            <Assessment result={result} heading={heading} />
+            {headers && <MailHeaders info={headers} c={c} />}
+            {emailResult && team && (
+              <p className="teamMatch">
+                Team history · {teamSummary(team, row.value)}
+              </p>
+            )}
             {row.type === "Email" ? (
               eligible(row) && (
                 <SenderOverview
                   key={row.host}
                   cards={cards}
                   reports={reports}
+                  history={teamSummary(team, row.value)}
                 />
               )
             ) : (
@@ -893,9 +1002,11 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
 function SenderOverview({
   cards,
   reports,
+  history,
 }: {
   cards: Card[];
   reports: Map<string, string>;
+  history: string;
 }) {
   const find = (name: string) => cards.find((c) => c.name === name);
   const vt = find("VirusTotal · live"),
@@ -904,6 +1015,8 @@ function SenderOverview({
     abuse = find("Host IP · AbuseIPDB"),
     local = find("Sender domain"),
     dns = find("Google Public DNS"),
+    urls = find("URL history"),
+    certs = find("Cert Spotter"),
     disposable = find("Disposable Email Domains");
   const status = (card?: Card) =>
     !card
@@ -940,7 +1053,49 @@ function SenderOverview({
   const profile = disposable?.data?.["Disposable email"]?.startsWith("Listed")
     ? "Disposable domain"
     : local?.data?.["Provider type"];
+  const companyName = local?.data?.Provider;
+  const provider = [companyName, local?.data?.["Provider country"]]
+    .filter(Boolean)
+    .join(" · ");
+  const policy = dns?.data?.["Spoofing protection"];
+  const user = local?.data?.Username;
   const checks = [
+    ["Exact address history", history],
+    ["Provider", provider || "Not identified"],
+    ...["Username", "Username impersonation", "Domain similarity"].map((k) => [
+      k,
+      local?.data?.[k] || status(local),
+    ]),
+    ...["Domain existence", "Mail infrastructure", "Spoofing protection"].map(
+      (k) => [k, dns?.data?.[k] || status(dns)],
+    ),
+    [
+      "URL history",
+      [
+        urls?.data?.["URL history"] || status(urls),
+        urls?.data?.Freshness,
+        urls?.data?.["Last reported"],
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    ],
+    [
+      "Campaign tags",
+      urls?.data?.Tags ||
+        find("TweetFeed · domain")?.data?.["Reported tags"] ||
+        "None reported",
+    ],
+    ["Certificate history", certs?.data?.["Validity periods"] || status(certs)],
+    [
+      "VirusTotal certificate",
+      [
+        vt?.data?.["Certificate CN"],
+        vt?.data?.["Certificate issuer"],
+        vt?.data?.["Certificate observed"],
+      ]
+        .filter(Boolean)
+        .join(" · ") || status(vt),
+    ],
     ["VirusTotal", rep],
     ...["HaGeZi TIF Mini", "TweetFeed · domain"].map((name) => [
       name,
@@ -1011,14 +1166,20 @@ function SenderOverview({
         <div className="intelNetwork">
           <h3>
             <ProviderLink
-              label="Registration"
-              href={reg === vt ? reports.get("VirusTotal") : rdap?.link}
+              label={companyName ? "Email provider" : "Registration"}
+              href={
+                companyName
+                  ? undefined
+                  : reg === vt
+                    ? reports.get("VirusTotal")
+                    : rdap?.link
+              }
             />
           </h3>
-          <strong>{date || status(reg)}</strong>
+          <strong>{provider || date || status(reg)}</strong>
           <span>
-            {age !== undefined ? age + " days · " : ""}
-            {company || profile || status(local)}
+            {!provider && age !== undefined ? age + " days · " : ""}
+            {provider ? profile : company || profile || status(local)}
           </span>
         </div>
         <div className="intelAbuse">
@@ -1033,22 +1194,33 @@ function SenderOverview({
         </div>
       </div>
       <div className="mailPolicy">
-        {["MX", "SPF", "DMARC"].map((k) => {
-          const val = dns?.data?.[k] || status(dns);
-          return (
-            <div key={k}>
-              <b>{k}</b>
-              <span title={val}>
-                {k === "MX" && val.includes(", ")
-                  ? val.split(", ").length + " mail servers"
-                  : val}
-              </span>
-            </div>
-          );
-        })}
+        {["Username", "SPF", "DMARC", "Protection", "MX", "URL history"].map(
+          (k) => {
+            const val =
+              k === "Username"
+                ? user || status(local)
+                : k === "Protection"
+                  ? policy?.split(" · ")[0] || status(dns)
+                  : k === "URL history"
+                    ? urls?.data?.Freshness
+                      ? "Historical match"
+                      : urls?.data?.["URL history"] || status(urls)
+                    : dns?.data?.[k] || status(dns);
+            return (
+              <div key={k}>
+                <b>{k}</b>
+                <span title={val}>
+                  {k === "MX" && val.includes(", ")
+                    ? val.split(", ").length + " mail servers"
+                    : val}
+                </span>
+              </div>
+            );
+          },
+        )}
       </div>
       <details className="emailChecks">
-        <summary>All 15 sender checks</summary>
+        <summary>All sender checks · {checks.length}</summary>
         <ul>
           {checks.map(([label, val]) => (
             <li data-email-check key={label}>
@@ -1058,8 +1230,22 @@ function SenderOverview({
           ))}
         </ul>
         <small>
-          DNS records describe the domain’s published policies. The domain IP
-          can be shared and may differ from the sending mail server.
+          DNS describes published policies. MX handles incoming mail. The domain
+          IP may be shared. Provider country describes the service. Certificate
+          history covers recent unexpired records.{" "}
+          {certs?.link && (
+            <a
+              href={
+                "https://crt.sh/?q=" +
+                new URL(certs.link).searchParams.get("domain")
+              }
+              rel="noreferrer noopener"
+              target="_blank"
+            >
+              Full history on crt.sh
+            </a>
+          )}{" "}
+          <a href="#settings">Manage team history</a>
         </small>
       </details>
     </>

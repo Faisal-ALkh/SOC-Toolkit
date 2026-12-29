@@ -487,6 +487,7 @@ test("Only legacy provider opt-outs survive a reload", () => {
   assert.deepEqual(c, {
     ...defaults,
     dns: false,
+    certs: false,
     ipinfo: false,
     ipinfoLive: false,
     vtLive: false,

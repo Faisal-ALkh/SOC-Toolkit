@@ -8,6 +8,7 @@ import { network } from "./network";
 import { parse } from "tldts";
 import { classify, type Row } from "./ioc";
 import { emailLocal, emailDns, disposableEmail } from "./email";
+import { mailHistory } from "./mailHistory";
 import type { Config } from "./config";
 export type Evidence = Record<string, string>;
 export type Card = {
@@ -430,6 +431,50 @@ async function read(url: string, signal: AbortSignal) {
   const text = await readText(url, signal);
   return text ? JSON.parse(text) : {};
 }
+export function certificateRecords(name: string, input: unknown): Evidence {
+  if (!Array.isArray(input) || input.length > 500) throw Error("Unavailable");
+  if (!input.length) return { Lookup: "No unexpired records returned" };
+  const certs = new Map<string, string>();
+  for (const cert of input) {
+    if (
+      !Array.isArray(cert?.dns_names) ||
+      !cert.dns_names.some(
+        (host: unknown) =>
+          typeof host === "string" && host.toLowerCase() === name,
+      )
+    )
+      continue;
+    const start = Date.parse(cert.not_before),
+      end = Date.parse(cert.not_after);
+    const issuer = cert.issuer?.friendly_name;
+    if (
+      !Number.isFinite(start) ||
+      !(end > start) ||
+      typeof issuer !== "string" ||
+      !issuer ||
+      issuer.length > 120 ||
+      /[\p{Cc}\p{Cf}<>@]/u.test(issuer) ||
+      !/^\d{1,24}$/.test(cert.id)
+    )
+      continue;
+    certs.set(
+      cert.id,
+      new Date(start).toISOString().slice(0, 10) +
+        " to " +
+        new Date(end).toISOString().slice(0, 10) +
+        " · " +
+        issuer,
+    );
+  }
+  if (!certs.size) throw Error("Unavailable");
+  const dates = [...certs.values()].sort().reverse();
+  return {
+    Lookup: "Certificate records available",
+    "Validity periods": dates.slice(0, 4).join("\n"),
+    Coverage:
+      "Up to four recent unexpired records from Cert Spotter’s first page. Certificates do not authenticate email.",
+  };
+}
 export function registration(d: any) {
   const out: Evidence = {};
   for (const e of d.events || [])
@@ -642,8 +687,23 @@ export function plan(row: Row, c: Config, full = false) {
       plans.push({
         name: "Sender domain",
         status: "Loading",
-        get: async () => emailLocal(v, original),
+        get: async () => emailLocal(v, original, row.value.split("@")[0]),
       });
+      if (c.urlLists)
+        check(
+          "URL history",
+          "https://github.com/Phishing-Database/Phishing.Database",
+          (signal) => mailHistory(v, signal),
+        );
+      if (c.certs) {
+        const ct =
+          "https://api.certspotter.com/v1/issuances?domain=" +
+          encodeURIComponent(v) +
+          "&expand=dns_names&expand=issuer";
+        check("Cert Spotter", ct, async (signal) =>
+          certificateRecords(v, await read(ct, signal)),
+        );
+      }
       if (c.disposable)
         check(
           "Disposable Email Domains",
@@ -733,22 +793,27 @@ export function plan(row: Row, c: Config, full = false) {
         throw Error("Unavailable");
     }
     if (c.dns && (c.ipinfoLive || c.ipinfo)) {
-      check("Host network · IPinfo", "https://ipinfo.io/", async (signal) => {
-        const address = await publicAddress(signal);
-        if (!address) return {};
-        const data = await ipinfoEvidence(address.value, c, signal);
-        return Object.keys(data).length
-          ? { ...data, address: address.value }
-          : {};
-      });
+      check(
+        "Host network · IPinfo",
+        "https://ipinfo.io/",
+        async (signal): Promise<Evidence> => {
+          const address = await publicAddress(signal);
+          if (!address)
+            return email ? { Lookup: "Skipped · no public domain IP" } : {};
+          const data = await ipinfoEvidence(address.value, c, signal);
+          return Object.keys(data).length
+            ? { ...data, address: address.value }
+            : {};
+        },
+      );
     }
     if (email && c.dns && c.abuseLive) {
       check(
         "Host IP · AbuseIPDB",
         "https://www.abuseipdb.com/",
-        async (signal) => {
+        async (signal): Promise<Evidence> => {
           const address = await publicAddress(signal);
-          if (!address) return {};
+          if (!address) return { Lookup: "Skipped · no public domain IP" };
           signal.throwIfAborted();
           const data = await liveChecks(
             address,
@@ -778,6 +843,7 @@ export async function lookup(
       "HaGeZi TIF Mini",
       "ESET Research",
       "Phishing.Database",
+      "URL history",
     ].includes(name) || name.startsWith("TweetFeed")
       ? 30000
       : 10000,
@@ -881,6 +947,21 @@ export function summary(row: Row, cards: Card[]) {
     "hostname",
     "address",
     "registrantOrg",
+    "Provider",
+    "Provider country",
+    "Provider type",
+    "Username",
+    "Username impersonation",
+    "Domain similarity",
+    "Domain existence",
+    "Mail infrastructure",
+    "Spoofing protection",
+    "MX",
+    "SPF",
+    "DMARC",
+    "URL history",
+    "Tags",
+    "Validity periods",
     "registrar",
     "registration",
     "A",

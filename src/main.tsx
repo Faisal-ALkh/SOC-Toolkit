@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { defaults, sessionDefaults, type Config } from "./config";
 import { Settings } from "./settings";
+import type { TeamData } from "./teamIntel";
 import { Sweep } from "./Sweep";
 import { Intel } from "./Intel";
 import { Decoder } from "./Decoder";
@@ -39,7 +40,7 @@ const pages = [
       "Check an IP, domain, URL, file hash or sender email and see the evidence behind its verdict.",
     tags: ["IP", "Domain", "URL", "Hash", "Email"],
     about:
-      "Analyze an IP address, domain, URL, file hash or sender email. Email checks assess the domain and its public infrastructure. They cannot authenticate a message or verify a mailbox. Open Sources to compare the evidence. An Unknown verdict means there is too little evidence to decide whether an indicator is safe.",
+      "Analyze an IP address, domain, URL, file hash or sender email. For senders, review reputation and spoofing protection separately. Optionally paste headers to examine reported authentication and routing, or load a local sender history in Settings. These checks cannot verify who sent a message. Open Sources to compare evidence.",
   },
   {
     id: "decoder",
@@ -135,6 +136,7 @@ function App() {
     [small, collapse] = useState(false),
     [mobile, menu] = useState(false),
     [c, setC] = useState(load),
+    [team, setTeam] = useState<TeamData>(),
     [seed, setSeed] = useState(""),
     [keys, setKeys] = useState([0, 0, 0, 0, 0, 0]);
   const p = pages[page],
@@ -189,6 +191,7 @@ function App() {
     location.hash = "sweep";
   }
   function clear() {
+    setTeam(undefined);
     setSeed("");
     setC((prev) => ({
       ...prev,
@@ -399,7 +402,7 @@ function App() {
             </div>
           )}
           <div hidden={page !== 1}>
-            <Intel key={keys[1]} c={c} reset={() => reset(1)} />
+            <Intel key={keys[1]} c={c} team={team} reset={() => reset(1)} />
           </div>
           <div hidden={page !== 2}>
             <Decoder key={keys[2]} send={send} reset={() => reset(2)} />
@@ -413,7 +416,15 @@ function App() {
               reset={() => reset(3)}
             />
           </div>
-          {page === 4 && <Settings key={keys[4]} c={c} patch={patch} />}
+          {page === 4 && (
+            <Settings
+              key={keys[4]}
+              c={c}
+              patch={patch}
+              team={team}
+              setTeam={setTeam}
+            />
+          )}
           {page === 5 && (
             <section className="aboutTools">
               <div className="aboutBrand">

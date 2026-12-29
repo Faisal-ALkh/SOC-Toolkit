@@ -1,9 +1,38 @@
 import { Database, Globe } from "lucide-react";
 import { sources, type Source, type Config } from "./config";
 import { Toggle } from "./ui";
+import { useLayoutEffect, useRef, useState } from "react";
+import { teamIndex, type TeamData } from "./teamIntel";
 
-type Props = { c: Config; patch: (x: Partial<Config>) => void };
-export function Settings({ c, patch }: Props) {
+type Props = {
+  c: Config;
+  patch: (x: Partial<Config>) => void;
+  team?: TeamData;
+  setTeam: (v?: TeamData) => void;
+};
+export function Settings({ c, patch, team, setTeam }: Props) {
+  const [error, setError] = useState("");
+  const seq = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      seq.current++;
+    },
+    [],
+  );
+  async function loadTeam(file: File) {
+    const request = ++seq.current;
+    setError("");
+    try {
+      if (file.size > 5000000) throw Error("Use a file under 5 MB.");
+      const text = await file.text();
+      if (request === seq.current) setTeam(teamIndex(text));
+    } catch (e) {
+      if (request === seq.current)
+        setError(
+          e instanceof Error ? e.message : "Could not read this export.",
+        );
+    }
+  }
   const list = (names: Source[]) => (
     <div className="grid sm:grid-cols-2 gap-x-6 gap-y-2 mt-3">
       {names.map((name) => (
@@ -52,7 +81,9 @@ export function Settings({ c, patch }: Props) {
           checks MD5, SHA-1 and SHA-256 hashes against known files. URL paths
           and files stay local. Sender checks keep the mailbox name in your
           browser. Enabled sources can receive the domain and its first resolved
-          public IP. AbuseIPDB checks that IP when DNS is enabled.
+          public IP. AbuseIPDB checks that IP when DNS is enabled. Cert Spotter
+          receives the sender domain. Headers stay local. Checking a reported
+          relay IP separately sends only that IP to enabled IP services.
         </p>
         {list([
           "vtLive",
@@ -62,7 +93,52 @@ export function Settings({ c, patch }: Props) {
           "geo",
           "dns",
           "rdap",
+          "certs",
         ])}
+      </section>
+      <section className="teamImport">
+        <details open={!!team || !!error}>
+          <summary>Team sender history {team && " · " + team.size}</summary>
+          <p>
+            Match a sender against an authorized Defender EmailEvents CSV, MISP
+            JSON or SIEM CSV. Up to 5 MB. Records stay in this tab until Clear
+            All or reload.
+          </p>
+          <p>
+            For a SIEM export, use a sender or email column. Optional columns
+            include date, verdict, action and campaign. A match alone does not
+            prove who sent the message.
+          </p>
+          <label>
+            Local sender export
+            <input
+              type="file"
+              accept=".csv,.json"
+              onChange={(e) => {
+                const f = e.currentTarget.files?.[0];
+                e.currentTarget.value = "";
+                if (f) void loadTeam(f);
+              }}
+            />
+          </label>
+          {error && <p role="alert">{error}</p>}
+          {team && (
+            <div className="row">
+              <span role="status">
+                {team.size} {team.size === 1 ? "address" : "addresses"} loaded
+              </span>
+              <button
+                onClick={() => {
+                  seq.current++;
+                  setError("");
+                  setTeam();
+                }}
+              >
+                Remove history
+              </button>
+            </div>
+          )}
+        </details>
       </section>
     </>
   );

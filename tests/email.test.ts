@@ -208,3 +208,158 @@ test("A truncated snapshot does not produce a false negative", async (t) => {
   );
   await assert.rejects(disposableEmail("example.org", signal));
 });
+
+test("Carrier, privacy and custom domains are separate from local name patterns", () => {
+  const p = emailLocal("rakumail.jp", "rakumail[.]jp", "zxwkqxfbz+unique-tag");
+  assert.equal(p.Provider, "Rakuten Mobile");
+  assert.equal(p["Provider country"], "Japan");
+  assert.equal(p["Provider type"], "Consumer email");
+  assert.equal(p.Username, "Random-looking pattern");
+  assert.doesNotMatch(p["Username impersonation"], /Possible/);
+  assert.doesNotMatch(JSON.stringify(p), /zxwkqxfbz|unique-tag/);
+  const generic = emailLocal("example.it", "example.it", "info");
+  assert.equal(generic.Username, "Role-based name");
+  assert.equal(generic.Provider, undefined);
+  assert.match(generic["Provider type"], /Custom/);
+  assert.match(emailLocal("proton.me")["Provider type"], /Privacy/);
+  assert.match(emailLocal("microsoft.com")["Provider type"], /corporate/);
+  assert.equal(emailLocal("rakumail.jp.example.com").Provider, undefined);
+  assert.equal(emailLocal("support.rakumail.jp").Provider, undefined);
+});
+
+test("A brand in an unrelated username and lookalike domains are distinct observations", () => {
+  assert.match(
+    emailLocal("gmail.com", "gmail.com", "office365-support")[
+      "Username impersonation"
+    ],
+    /Possible office365/,
+  );
+  for (const name of [
+    "microsoft.support",
+    "micros0ft_security",
+    "support-microsoft",
+  ]) {
+    const p = emailLocal("gmail.com", "gmail.com", name);
+    assert.match(p["Username impersonation"], /Possible microsoft/);
+    assert.doesNotMatch(p["Brand impersonation"], /Possible/);
+  }
+  assert.doesNotMatch(
+    emailLocal("microsoft.com", "microsoft.com", "microsoft.support")[
+      "Username impersonation"
+    ],
+    /Possible/,
+  );
+  assert.equal(
+    emailLocal("gmail.com", "gmail.com", "company.ceo").Username,
+    "Executive title",
+  );
+  for (const domain of [
+    "micrsoft.com",
+    "microsooft.com",
+    "microsfot.com",
+    "microsoft.click",
+  ]) {
+    assert.match(
+      emailLocal(domain)["Domain similarity"],
+      /Possible lookalike of microsoft\.com/,
+    );
+  }
+  for (const domain of [
+    "alerts.microsoft.com",
+    "amazon.co.uk",
+    "example.jp",
+    "googlemail.com",
+  ]) {
+    const p = emailLocal(domain);
+    assert.doesNotMatch(p["Domain similarity"], /Possible/);
+    assert.doesNotMatch(p["Brand impersonation"], /Possible/);
+  }
+});
+
+test("Missing DMARC and hard-fail SPF have distinct policy summaries, independent of web hosting", async () => {
+  const loose = await emailDns(
+    "example.it",
+    signal,
+    fixture({
+      "example.it TXT": [txt("v=spf1 mx ~all")],
+      "example.it MX": [{ type: 15, data: "10 mail.example.it." }],
+      "_dmarc.example.it TXT": 3,
+    }),
+  );
+  assert.equal(loose["Domain existence"], "Exists");
+  assert.equal(loose["Spoofing protection"], "Limited · no DMARC");
+  assert.equal(loose["Mail infrastructure"], "Same-domain MX · inbound");
+  const strict = await emailDns(
+    "example.jp",
+    signal,
+    fixture({
+      "example.jp TXT": [txt("v=spf1 -all")],
+      "example.jp MX": [
+        { type: 15, data: "0 example-jp.mail.protection.outlook.com." },
+      ],
+      "_dmarc.example.jp TXT": [txt("v=DMARC1; p=reject")],
+    }),
+  );
+  assert.equal(strict["Domain existence"], "Exists");
+  assert.equal(strict.A, "");
+  assert.equal(strict.AAAA, "");
+  assert.equal(strict["Mail infrastructure"], "Microsoft 365 · inbound");
+  assert.equal(strict["Spoofing protection"], "Strong · reject and hard fail");
+  const fakeMX = await emailDns(
+    "example.jp",
+    signal,
+    fixture({
+      "example.jp MX": [
+        { type: 15, data: "0 foo.mail.protection.outlook.com.example.net." },
+      ],
+    }),
+  );
+  assert.doesNotMatch(fakeMX["Mail infrastructure"], /Microsoft/);
+});
+
+test("DNS distinguishes NXDOMAIN, resolver failure, and contradictory answers", async () => {
+  const missing = await emailDns("example.org", signal, async () => ({
+    Status: 3,
+  }));
+  assert.equal(missing["Domain existence"], "Does not exist (NXDOMAIN)");
+  assert.equal(missing["Spoofing protection"], "Not applicable");
+  const outage = await emailDns("example.org", signal, async () => ({
+    Status: 2,
+  }));
+  assert.equal(outage["Domain existence"], "Unavailable");
+  assert.equal(outage["Mail infrastructure"], "Unavailable");
+  assert.equal(outage["Spoofing protection"], "Unavailable");
+  const conflict = await emailDns(
+    "example.org",
+    signal,
+    fixture({ "example.org MX": 3 }),
+  );
+  assert.equal(conflict["Domain existence"], "Conflicting DNS answers");
+  assert.equal(conflict["Spoofing protection"], "Unavailable");
+});
+
+test("The nearest published parent policy wins and conflicting policy tags are inconclusive", async () => {
+  const requests: string[] = [];
+  const results = await emailDns(
+    "mail.us.example.org",
+    signal,
+    fixture(
+      {
+        "_dmarc.us.example.org TXT": [txt("v=DMARC1; p=none; sp=reject")],
+        "_dmarc.example.org TXT": [txt("v=DMARC1; p=none; sp=none")],
+      },
+      requests,
+    ),
+  );
+  assert.match(results.DMARC, /Reject.*parent/);
+  assert.equal(requests.length, 6);
+  const invalid = await emailDns(
+    "example.org",
+    signal,
+    fixture({
+      "_dmarc.example.org TXT": [txt("v=DMARC1; p=none; p=reject")],
+    }),
+  );
+  assert.match(invalid.DMARC, /Invalid/);
+  assert.doesNotMatch(invalid["Spoofing protection"], /Strong/);
+});

@@ -535,6 +535,123 @@ details.intelSourcePanel {
   color: var(--teal);
   font-weight: 600;
 }
+.intelVerdict[data-policy="limited"] {
+  --signal: #ffc46b;
+}
+.light .intelVerdict[data-policy="limited"] {
+  --signal: #8d4c00;
+}
+.mailExtras,
+.teamImport details,
+.mailReport details {
+  padding: 0;
+  border: none;
+  margin: 10px 0 0;
+}
+.mailExtras summary,
+.mailReport summary {
+  font-size: 13px;
+  color: var(--teal);
+  width: fit-content;
+}
+.mailExtras summary span {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  margin-left: 6px;
+}
+.mailExtras textarea {
+  height: 126px;
+  margin-block: 8px;
+  min-height: 75px;
+}
+.mailExtras label {
+  flex: 1 1 240px;
+  max-width: 520px;
+}
+.mailExtras .row {
+  align-items: end;
+}
+.mailExtras small,
+.mailReport small {
+  display: block;
+  margin-top: 6px;
+}
+.mailReport,
+.teamMatch {
+  background: var(--well);
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  margin: 0 0 12px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.mailReport .mailWarning {
+  color: var(--text);
+  margin: 6px 0;
+}
+.mailReport dl {
+  margin: 6px 0;
+}
+.mailReport dd {
+  white-space: normal;
+}
+.mailReport li {
+  list-style: decimal;
+  margin-left: 19px;
+}
+.mailAuth,
+.mailRelay {
+  display: flex;
+  align-items: center;
+  gap: 6px 14px;
+  flex-wrap: wrap;
+}
+.mailAuth span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.mailAuth b {
+  color: var(--text);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.mailAuth [data-result="pass"] b {
+  color: var(--teal);
+}
+.mailAuth [data-result="fail"] b {
+  color: #ff9f93;
+}
+.light .mailAuth [data-result="fail"] b {
+  color: #a52028;
+}
+.mailRelay {
+  margin-top: 8px;
+}
+.mailRelay button {
+  font-size: 12px;
+  padding: 4px 10px;
+  min-height: 30px;
+}
+.emailChecks li strong {
+  white-space: pre-line;
+}
+.teamImport input {
+  max-width: 100%;
+}
+.teamImport summary {
+  color: var(--teal);
+}
+.teamImport input::file-selector-button {
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  border-radius: 6px;
+  padding: 5px 10px;
+  margin-right: 12px;
+}
 .mailPolicy {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

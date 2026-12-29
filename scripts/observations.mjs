@@ -5,6 +5,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { setDefaultAutoSelectFamilyAttemptTimeout } from "node:net";
 import { setTimeout as wait } from "node:timers/promises";
 import { parseObservations } from "../src/observations.ts";
+import { parseMailHistory } from "../src/mailHistory.ts";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { feedKey } from "../src/feedKey.ts";
 const dest = new URL("../public/network/", import.meta.url);
@@ -83,8 +84,46 @@ async function previousPhishing(license) {
     snapshot.date,
   );
   await writeFile(new URL("phishing.idx", dest), bytes);
+  // URL hashes cannot be reversed into hostnames. Only reuse the matching
+  // host index after checking both the license and the source snapshot date.
+  const name = "mail-phishing.idx";
+  try {
+    const prior = await download(base + name, 12 * 1024 * 1024);
+    const hosts = parseMailHistory(
+      "mail-phishing",
+      gunzipSync(prior.bytes, { maxOutputLength: 24 * 1024 * 1024 }).toString(
+        "utf8",
+      ),
+    );
+    if (hosts.date !== snapshot.date || hosts.entries.size < 2000)
+      throw Error("Host snapshot mismatch");
+    await writeFile(new URL(name, dest), prior.bytes);
+  } catch {
+    console.warn(
+      "Host history unavailable for the previous phishing snapshot.",
+    );
+    // Avoid retaining a prior local build's mismatched data.
+    await writeFile(new URL(name, dest), gzipSync(""));
+  }
 }
 const digest = (key) => createHash("sha256").update(key).digest("base64");
+// Count distinct normalized URLs. A report about a subdomain cannot be
+// attributed to the parent domain or to any specific person's mailbox.
+function addHost(hosts, url, first, detail = "") {
+  const host = feedKey("domain", new URL(url).hostname);
+  if (!host || /^\d+\.\d+\.\d+\.\d+$/.test(host)) return;
+  const id = digest(host);
+  const row = hosts.get(id) ?? { count: 0, detail: "" };
+  if (first) row.count++;
+  if (detail.slice(0, 10) >= row.detail.slice(0, 10)) row.detail = detail;
+  hosts.set(id, row);
+}
+function hostEntries(hosts) {
+  return [...hosts].map(([id, { count, detail }]) => [
+    id,
+    String(count) + (detail ? " " + detail : ""),
+  ]);
+}
 async function emit(kind, date, records) {
   const lines = [...records].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   if (
@@ -106,6 +145,7 @@ async function emit(kind, date, records) {
     "\n";
   if (Buffer.byteLength(raw) > 24 * 1024 * 1024)
     throw Error("Large " + kind + " snapshot");
+  if (kind.startsWith("mail-")) parseMailHistory(kind, raw);
   await writeFile(new URL(kind + ".idx", dest), gzipSync(raw));
   console.log(kind, lines.length, header.date);
 }
@@ -125,12 +165,18 @@ async function phishing() {
   if (!current) return previousPhishing(license);
   const { text, modified } = current;
   const records = new Map();
+  const hosts = new Map();
   for (const line of text.split(/\r?\n/)) {
     const key = feedKey("phishing", line.trim());
-    if (key) records.set(digest(key), "");
+    if (!key) continue;
+    const id = digest(key);
+    addHost(hosts, key, !records.has(id));
+    records.set(id, "");
   }
   if (records.size < 10000) throw Error("Invalid phishing feed");
-  await emit("phishing", Date.parse(modified || "") || Date.now(), records);
+  const stamp = Date.parse(modified || "") || Date.now();
+  await emit("phishing", stamp, records);
+  await emit("mail-phishing", stamp, hostEntries(hosts));
 }
 async function community() {
   const { text } = await read(
@@ -141,13 +187,18 @@ async function community() {
   if (parsed.errors.length > 10 || parsed.data.length > 500000)
     throw Error("Unexpected TweetFeed format");
   const tables = { domain: new Map(), file: new Map(), url: new Map() };
+  const hosts = new Map();
   let date = 0;
   for (const row of parsed.data) {
     const [when, , type, value, tags] = row;
     if (row.length !== 6 || !/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(when))
       continue;
     const t = Date.parse(when.replace(" ", "T") + "Z");
-    if (!Number.isFinite(t) || t > Date.now() + 3600000) continue;
+    if (
+      !(t > 0 && t <= Date.now() + 3600000) ||
+      new Date(t).toISOString().slice(0, 19) !== when.replace(" ", "T")
+    )
+      continue;
     const kind = type === "md5" || type === "sha256" ? "file" : type;
     if (!Object.hasOwn(tables, kind)) continue;
     const key = feedKey(kind, value);
@@ -158,11 +209,13 @@ async function community() {
       .slice(0, 4)
       .join(" ");
     const table = tables[kind];
+    if (kind === "url") addHost(hosts, key, !table.has(id), day + labels);
     if (!table.has(id) || table.get(id).slice(0, 10) <= day)
       table.set(id, day + labels);
     date = Math.max(date, t);
   }
   for (const [kind, table] of Object.entries(tables))
     await emit(kind, date, table);
+  await emit("mail-tweetfeed", date, hostEntries(hosts));
 }
 await Promise.all([phishing(), community()]);
