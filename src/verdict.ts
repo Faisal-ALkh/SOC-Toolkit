@@ -156,6 +156,67 @@ export function verdict(row: Row, cards: Card[]): Verdict {
       notes.push("Host only · path unchecked");
   }
   const hits = feeds.filter(listed);
+  if (row.type === "Email") {
+    const get = (name: string) => cards.find((c) => c.name === name)?.data;
+    const local = get("Sender domain"),
+      dns = get("Google Public DNS"),
+      vt = get("VirusTotal · live");
+    const signals: string[] = [];
+    const detections = Number.parseInt(vt?.["Malicious engines"] ?? "0", 10);
+    if (liveReasons.length) signals.push(...liveReasons);
+    for (const card of hits) signals.push(match(card)!);
+    if (local?.["Brand impersonation"]?.startsWith("Possible "))
+      signals.push(local["Brand impersonation"] + ".");
+    if (
+      get("Disposable Email Domains")?.["Disposable email"]?.startsWith(
+        "Listed",
+      )
+    )
+      signals.push("The domain is on a disposable email list.");
+    const age = Number(
+      get("Registry RDAP")?.["Age (days)"] ?? vt?.["Age (days)"],
+    );
+    if (age >= 0 && age < 30)
+      signals.push("Domain registered within the last 30 days.");
+    if (dns?.SPF === "Allows all senders")
+      signals.push("The SPF policy allows any sender.");
+    const score = Number.parseInt(
+      get("Host IP · AbuseIPDB")?.["Abuse confidence"] ?? "0",
+      10,
+    );
+    if (score >= 80)
+      signals.push("High abuse score on a related IP, which may be shared.");
+    const direct = hits.some(
+      (x) =>
+        !x.data?.Freshness &&
+        ["Domain listed", "Exact match in community reports"].includes(
+          x.data?.["List check"] || "",
+        ),
+    );
+    const loading = cards.some((c) => c.status === "Loading");
+    const note =
+      "Domain assessment only. The mailbox and message are unverified.";
+    if (signals.length)
+      return {
+        label: detections >= 2 && direct ? "Malicious" : "Suspicious",
+        reason: signals.slice(0, 2).join(" "),
+        note,
+      };
+    if (loading)
+      return {
+        label: "Checking",
+        reason: "Checking the sender domain and mail policies…",
+        note,
+      };
+    return {
+      label: "Unknown",
+      reason:
+        vt?.["Malicious engines"] || feeds.some((x) => x.data)
+          ? "No strong threat indicators found in the available checks."
+          : "Insufficient domain reputation data.",
+      note,
+    };
+  }
   const misses = feeds.filter((x) =>
     x.data?.["List check"]?.startsWith("No match in "),
   );

@@ -7,6 +7,7 @@ import { observation } from "./observations";
 import { network } from "./network";
 import { parse } from "tldts";
 import { classify, type Row } from "./ioc";
+import { emailLocal, emailDns, disposableEmail } from "./email";
 import type { Config } from "./config";
 export type Evidence = Record<string, string>;
 export type Card = {
@@ -22,6 +23,7 @@ const registries: Record<string, string> = {
   com: "https://rdap.verisign.com/com/v1/",
   net: "https://rdap.verisign.com/net/v1/",
   org: "https://rdap.publicinterestregistry.org/rdap/",
+  network: "https://rdap.identitydigital.services/rdap/",
 };
 export function defang(v: string) {
   return v.replace(/^http/, "hxxp").replaceAll(".", "[.]");
@@ -288,6 +290,17 @@ function metadata(d: Record<string, unknown>, type: string): Evidence {
   const out: Evidence = {};
   if (type === "Domain") {
     Object.assign(out, ipAssociations(d));
+    if (
+      typeof d.created === "number" &&
+      Number.isSafeInteger(d.created) &&
+      d.created > 0 &&
+      d.created <= Date.now() / 1000
+    ) {
+      out.registration = new Date(d.created * 1000).toISOString();
+      out["Age (days)"] = String(
+        Math.floor((Date.now() - d.created * 1000) / 86400000),
+      );
+    }
     for (const [k, label] of [
       ["issuer", "Certificate issuer"],
       ["subjectOrg", "Certificate organization"],
@@ -423,7 +436,9 @@ export function registration(d: any) {
     if (
       ["registration", "expiration", "last changed"].includes(e?.eventAction) &&
       typeof e.eventDate === "string" &&
-      Number.isFinite(Date.parse(e.eventDate))
+      Number.isFinite(Date.parse(e.eventDate)) &&
+      (e.eventAction !== "registration" ||
+        Date.parse(e.eventDate) <= Date.now())
     ) {
       out[e.eventAction] = e.eventDate;
       if (
@@ -460,7 +475,7 @@ export function eligible(row: Row) {
   const host = row.host ? classify(row.host) : row;
   if (
     row.type === "Invalid" ||
-    row.type === "Email" ||
+    (row.type === "Email" && host.type !== "Domain") ||
     host.scope !== "Public" ||
     host.issue === "Possible filename"
   )
@@ -491,7 +506,8 @@ export function eligible(row: Row) {
 }
 export function plan(row: Row, c: Config, full = false) {
   const plans: Plan[] = [];
-  if (["Email", "Invalid"].includes(row.type)) return plans;
+  if (row.type === "Invalid") return plans;
+  const email = row.type === "Email";
   const host = row.host ? classify(row.host) : row,
     v = host.value;
   const report = (
@@ -621,6 +637,20 @@ export function plan(row: Row, c: Config, full = false) {
   } else if (host.type === "Domain") {
     const d = parse(v),
       apex = d.domain!;
+    if (email) {
+      const original = row.origins[0]?.original.split(/\[@\]|@/).pop() || v;
+      plans.push({
+        name: "Sender domain",
+        status: "Loading",
+        get: async () => emailLocal(v, original),
+      });
+      if (c.disposable)
+        check(
+          "Disposable Email Domains",
+          "https://github.com/disposable/disposable-email-domains",
+          (signal) => disposableEmail(v, signal),
+        );
+    }
     report("VirusTotal · domain", vt + "domain/" + v);
     if (c.domainLists) {
       check(
@@ -644,6 +674,7 @@ export function plan(row: Row, c: Config, full = false) {
     const root = "https://dns.google/resolve?name=" + v + "&type=";
     let dns: Promise<Evidence> | undefined;
     function resolve(signal: AbortSignal) {
+      if (email) return (dns ??= emailDns(v, signal, read));
       return (dns ??= (async () => {
         const records: Evidence = {};
         const result = await Promise.allSettled(
@@ -682,28 +713,51 @@ export function plan(row: Row, c: Config, full = false) {
       status: c.dns ? "Loading" : "Disabled",
       get: c.dns ? resolve : undefined,
     });
+    async function publicAddress(signal: AbortSignal) {
+      const records = await resolve(signal);
+      signal.throwIfAborted();
+      for (const type of ["A", "AAAA"]) {
+        for (const value of records[type]?.split("\n") || []) {
+          if (!/^[a-f0-9:.]{2,45}$/i.test(value)) continue;
+          const address = classify(value);
+          if (
+            address.type !== (type === "A" ? "IPv4" : "IPv6") ||
+            (type === "A" && address.value !== value) ||
+            !eligible(address)
+          )
+            continue;
+          return address;
+        }
+      }
+      if (records.A === "Unavailable" || records.AAAA === "Unavailable")
+        throw Error("Unavailable");
+    }
     if (c.dns && (c.ipinfoLive || c.ipinfo)) {
       check("Host network · IPinfo", "https://ipinfo.io/", async (signal) => {
-        const records = await resolve(signal);
-        signal.throwIfAborted();
-        for (const type of ["A", "AAAA"]) {
-          for (const value of records[type]?.split("\n") || []) {
-            if (!/^[a-f0-9:.]{2,45}$/i.test(value)) continue;
-            const address = classify(value);
-            if (
-              address.type !== (type === "A" ? "IPv4" : "IPv6") ||
-              (type === "A" && address.value !== value) ||
-              !eligible(address)
-            )
-              continue;
-            const data = await ipinfoEvidence(address.value, c, signal);
-            return Object.keys(data).length
-              ? { ...data, address: address.value }
-              : {};
-          }
-        }
-        return {};
+        const address = await publicAddress(signal);
+        if (!address) return {};
+        const data = await ipinfoEvidence(address.value, c, signal);
+        return Object.keys(data).length
+          ? { ...data, address: address.value }
+          : {};
       });
+    }
+    if (email && c.dns && c.abuseLive) {
+      check(
+        "Host IP · AbuseIPDB",
+        "https://www.abuseipdb.com/",
+        async (signal) => {
+          const address = await publicAddress(signal);
+          if (!address) return {};
+          signal.throwIfAborted();
+          const data = await liveChecks(
+            address,
+            { ...c, vtLive: false },
+            false,
+          )[0].get!(signal);
+          return { ...data, address: address.value };
+        },
+      );
     }
   }
   return plans.concat(liveChecks(host, c, row.type === "URL"));
@@ -732,7 +786,12 @@ export async function lookup(
     const data = await p.get!(AbortSignal.any([controller.signal, timeout]));
     return {
       name,
-      link,
+      link:
+        data.address && name === "Host IP · AbuseIPDB"
+          ? "https://www.abuseipdb.com/check/" + data.address
+          : data.address && name === "Host network · IPinfo"
+            ? "https://ipinfo.io/" + data.address
+            : link,
       data,
       time: new Date().toISOString(),
       status:
@@ -788,7 +847,11 @@ export function additionalFileFacts(record: Evidence, vt?: Evidence): Evidence {
 export function summary(row: Row, cards: Card[]) {
   const supplied = cards.filter((x) => x.name.includes("supplied report"));
   const lines = [
-    (row.type === "URL" ? defang(row.value) : row.value) +
+    (row.type === "Email"
+      ? row.host
+      : row.type === "URL"
+        ? defang(row.value)
+        : row.value) +
       " · " +
       row.type +
       (row.scope ? " · " + row.scope : ""),
@@ -802,6 +865,13 @@ export function summary(row: Row, cards: Card[]) {
     );
   const results = cards.filter((x) => x.data && Object.keys(x.data).length);
   const fields = [
+    "MX",
+    "SPF",
+    "DMARC",
+    "Disposable email",
+    "Brand impersonation",
+    "Suspicious characters",
+    "Provider type",
     "city",
     "region",
     "country",

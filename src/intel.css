@@ -314,6 +314,12 @@
   .intelNetwork {
     grid-column: 1 / -1;
   }
+  .intelSummary .emailOverview .intelNetwork {
+    grid-column: auto;
+  }
+  .intelSummary .emailOverview .intelAbuse {
+    grid-column: 1 / -1;
+  }
 }
 @container (min-width: 816px) {
   .intelSummary
@@ -523,5 +529,77 @@ details.intelSourcePanel {
 @media (max-width: 375px) {
   .intelEntry textarea.short:placeholder-shown {
     height: calc(2lh + 28px);
+  }
+}
+.ipDisclosure a {
+  color: var(--teal);
+  font-weight: 600;
+}
+.mailPolicy {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding: 13px 0;
+  border-bottom: 1px solid var(--border);
+}
+.mailPolicy > div {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  min-width: 0;
+  font-size: 13px;
+}
+.mailPolicy b {
+  color: var(--muted);
+  font-size: 12px;
+}
+.mailPolicy span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.emailChecks ul {
+  list-style: none;
+  margin: 6px 0 10px;
+  padding: 0;
+  font-size: 13px;
+}
+.emailChecks li {
+  padding: 8px 4px;
+  display: grid;
+  grid-template-columns: minmax(132px, 32%) 1fr;
+  gap: 12px;
+  overflow-wrap: anywhere;
+  border-top: 1px solid var(--border);
+}
+.emailChecks li span {
+  color: var(--muted);
+}
+.emailChecks li strong {
+  font-weight: 550;
+}
+.emailChecks small {
+  display: block;
+  line-height: 1.5;
+}
+.intelSummary .emailOverview .intelNetwork {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+@container (max-width:670px) {
+  .mailPolicy {
+    grid-template-columns: 1fr;
+    gap: 5px;
+  }
+  .mailPolicy b {
+    min-width: 60px;
+  }
+  .mailPolicy span {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .emailChecks li {
+    grid-template-columns: minmax(98px, 38%) 1fr;
   }
 }

@@ -31,7 +31,7 @@ export function classify(original: string, line = 1): Row {
       "://" +
       refangHost(urlMatch[2]) +
       urlMatch[3]
-    : refangHost(original);
+    : refangHost(original.replace(/\[@\]/g, "@"));
   const out = (
     type: string,
     v = value,

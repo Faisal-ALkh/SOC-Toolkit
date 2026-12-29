@@ -32,6 +32,7 @@ export function Settings({ c, patch }: Props) {
           "database",
           "ipsum",
           "domainLists",
+          "disposable",
           "urlLists",
           "hashLists",
         ])}
@@ -49,7 +50,9 @@ export function Settings({ c, patch }: Props) {
           registries can receive domains. With DNS and live IPinfo enabled,
           IPinfo checks the first public IP resolved for a hostname. CIRCL
           checks MD5, SHA-1 and SHA-256 hashes against known files. URL paths
-          and files stay local.
+          and files stay local. Sender checks keep the mailbox name in your
+          browser. Enabled sources can receive the domain and its first resolved
+          public IP. AbuseIPDB checks that IP when DNS is enabled.
         </p>
         {list([
           "vtLive",

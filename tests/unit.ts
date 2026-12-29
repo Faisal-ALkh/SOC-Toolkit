@@ -307,7 +307,7 @@ test("Encoding round trips, strict failures, hex, percent and bounded nesting", 
   assert.equal(result.history.length, 5);
   assert.equal(result.text, btoa("test"));
 });
-test("External eligibility rejects private, special, internal, and email inputs", () => {
+test("External eligibility rejects private, special, internal, and internal email inputs", () => {
   for (const input of [
     "10.1.2.3",
     "[::1]:80",
@@ -316,7 +316,7 @@ test("External eligibility rejects private, special, internal, and email inputs"
     "https://192.168.1.2/",
     "host.local",
     "foo.internal.example.org",
-    "user@example.org",
+    "user@host.internal",
   ]) {
     const cards = plan(classify(input), defaults, true);
     assert.equal(
@@ -594,12 +594,12 @@ test("Lookup propagates cancellation to the adapter and isolates a provider fail
   assert.equal(result.status, "Unavailable");
   assert.equal(result.data, undefined);
 });
-test("Provider planning blocks embedded private addresses, internal hosts, filenames and email", () => {
+test("Provider planning blocks embedded private addresses, internal hosts, filenames and internal email", () => {
   for (const raw of [
     "192.168.0.1.nip.io",
     "http://localhost/session",
     "https://internal.example.org/x",
-    "user@example.org",
+    "user@host.internal",
     "image.jpg",
     "secret-value.example.com",
     "https://[::1]:8443/",

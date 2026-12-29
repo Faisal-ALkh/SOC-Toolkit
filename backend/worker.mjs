@@ -268,6 +268,12 @@ function processVt(json, path, value, env) {
       }
     } else {
       const who = typeof a.whois === "string" ? a.whois.slice(0, 65536) : "";
+      if (
+        count(a.creation_date) &&
+        a.creation_date > 0 &&
+        a.creation_date <= now / 1000
+      )
+        result.created = a.creation_date;
       const org = clean(
         who.match(
           /^[ \t]*registrant[ \t]+organi[sz]ation[ \t]*:[ \t]*([^\r\n]+)/im,
@@ -315,6 +321,7 @@ function sensitive(text, env) {
     env.VT_API_KEY,
     env.VT_API_KEY2,
     env.VT_API_KEY3,
+    env.VT_API_KEY4,
   ].some((k) => k?.trim() && lower.includes(k.trim().toLowerCase()));
 }
 
@@ -351,7 +358,7 @@ async function query(env, provider, path, value, signal) {
   const vt = provider === "vt";
   const keys = (
     vt
-      ? [env.VT_API_KEY, env.VT_API_KEY2, env.VT_API_KEY3]
+      ? [env.VT_API_KEY, env.VT_API_KEY2, env.VT_API_KEY3, env.VT_API_KEY4]
       : [env.ABUSEIPDB_API_KEY]
   ).map((k) => k?.trim());
   const slots = keys

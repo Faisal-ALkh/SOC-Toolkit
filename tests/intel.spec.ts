@@ -159,7 +159,7 @@ test("Default live checks wait for a log selection and send only its public host
   });
   await page.goto("./#intelligence");
   await expect(button(page, "Analyze")).toHaveAccessibleDescription(
-    /VirusTotal.*scanning.*public dataset/,
+    /Change or disable lookup sources/,
   );
   for (const input of [
     "10.0.0.1",
@@ -182,7 +182,7 @@ test("Default live checks wait for a log selection and send only its public host
   );
   const chosen = button(page, "www[.]example[.]org");
   await expect(chosen).toHaveAccessibleDescription(
-    /VirusTotal.*scanning.*public dataset/,
+    /Change or disable lookup sources/,
   );
   await expect(page.locator(".ipDisclosure")).toBeVisible();
   expect(calls).toEqual([]);
@@ -521,7 +521,7 @@ test("IPinfo country and GeoJS locality are attributed independently, with keybo
   await expect(location.locator("small")).toContainText("Country · GeoJS");
   await expect(location).toContainText("Mountain View, California");
 });
-test("Reputation checks disclose public sharing, wait for Analyze or Enter and send only the selected IOC", async ({
+test("Reputation checks link to source settings, wait for Analyze or Enter and send only the selected IOC", async ({
   page,
 }) => {
   const bodies: unknown[] = [];
@@ -575,11 +575,9 @@ test("Reputation checks disclose public sharing, wait for Analyze or Enter and s
     page.getByRole("checkbox", { name: /Include VirusTotal/ }),
   ).toHaveCount(0);
   await expect(
-    page.getByText(/VirusTotal.*scanning.*public dataset/i),
+    page.getByText(/Change or disable lookup sources/i),
   ).toBeVisible();
-  await expect(
-    page.getByText(/Do not enter confidential indicators/i),
-  ).toBeVisible();
+  await expect(page.getByText(/Use public indicators only/i)).toBeVisible();
   expect(calls).toEqual([]);
   await button(page, "Analyze").click();
   await expect(
@@ -1107,7 +1105,9 @@ test("CIRCL adds only new file context alongside VirusTotal and cannot override 
   await page.getByLabel("File hash lists", { exact: true }).uncheck();
   await page.goto("./#intelligence");
   await field(page).fill(hash.toUpperCase());
-  await expect(button(page, "Analyze")).toHaveAccessibleDescription(/CIRCL/i);
+  await expect(button(page, "Analyze")).toHaveAccessibleDescription(
+    /lookup sources/i,
+  );
   expect(calls).toEqual([]);
   await button(page, "Analyze").click();
   const circl = page.locator(".intelSummary .intelCircl");
@@ -1299,4 +1299,90 @@ test("Domains and URL hosts distinguish registration, certificate, resolved IPs 
   expect([...calls.map((u) => u.href), ...sent].join(" ")).not.toMatch(
     /private|fixture/,
   );
+});
+test("Sender-only checks keep the mailbox private and scope related-IP enrichment", async ({
+  page,
+}) => {
+  const seen: string[] = [];
+  const bodies: unknown[] = [];
+  const domain = "example.org";
+  await intercept(page, async (route, url) => {
+    const data = route.request().postData() || "";
+    seen.push(decodeURIComponent(url.href) + data);
+    if (url.href === reputationURL.href) {
+      const req = JSON.parse(data);
+      bodies.push(req);
+      return route.fulfill({
+        headers,
+        json: req.vt
+          ? { vt: { status: "ok", total: 90, malicious: 0, suspicious: 0 } }
+          : { abuse: { status: "ok", score: 13, reports: 3, days: 90 } },
+      });
+    }
+    if (url.href === ipinfoURL.href)
+      return route.fulfill({
+        headers,
+        json: {
+          ip: "8.8.8.8",
+          country_code: "US",
+          country: "United States",
+          asn: "AS15169",
+          as_name: "Example network",
+        },
+      });
+    if (url.hostname === "dns.google") {
+      const dmarc = url.searchParams.get("name")?.startsWith("_dmarc.");
+      const answers = {
+        A: [
+          { type: 1, data: "192.168.1.1" },
+          { type: 1, data: "8.8.8.8" },
+        ],
+        MX: [{ type: 15, data: "10 mx.example.org." }],
+        TXT: [{ type: 16, data: dmarc ? "v=DMARC1; p=reject" : "v=spf1 -all" }],
+      };
+      const q = url.searchParams.get("type") as keyof typeof answers;
+      return route.fulfill({
+        headers,
+        json: { Status: 0, Answer: answers[q] || [] },
+      });
+    }
+    return route.fulfill({
+      headers,
+      json: {
+        events: [{ eventAction: "registration", eventDate: "2002-01-01" }],
+        entities: [
+          {
+            roles: ["registrant"],
+            vcardArray: ["vcard", [["org", {}, "text", "Example Network"]]],
+          },
+        ],
+      },
+    });
+  });
+  await page.goto("./#intelligence");
+  await analyze(page, "confidential.tag+private[@]example[.]org");
+  const details = page.locator(".emailChecks");
+  await expect(details.locator("[data-email-check]")).toHaveCount(15);
+  await expect(details).toHaveJSProperty("open", false);
+  await expect(page.locator(".emailOverview")).toContainText("13/100");
+  await expect(page.locator(".emailOverview")).toContainText("Example Network");
+  await expect(page.locator(".mailPolicy")).toContainText("Reject");
+  await details.locator("summary").click();
+  await expect(details).toContainText("8.8.8.8");
+  await expect(details).not.toContainText("192.168.");
+  expect(bodies).toEqual([
+    { type: "Domain", value: domain, vt: true, abuse: false },
+    { type: "IPv4", value: "8.8.8.8", vt: false, abuse: true },
+  ]);
+  expect(seen.join(" ")).not.toMatch(/confidential|private|@/i);
+  await page.locator(".ipDisclosure a").click();
+  for (const label of ["Google Public DNS", "VirusTotal live", "Registry RDAP"])
+    await page.getByLabel(label, { exact: true }).uncheck();
+  await page.goto("./#intelligence");
+  const before = seen.length;
+  await analyze(page, "alias@micros0ft-alert.com");
+  await expect(page.locator(".intelVerdict h3")).toHaveText("Suspicious");
+  await expect(page.locator(".intelVerdict")).toContainText("lookalike");
+  await expect(page.locator(".mailPolicy")).toContainText("Disabled");
+  expect(seen).toHaveLength(before);
 });

@@ -634,8 +634,7 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
       const candidate = classify(raw);
       if (
         candidate.type !== "Invalid" &&
-        !/[,;](?:https?|hxxps?)(?::|\[:\])/i.test(raw) &&
-        candidate.type !== "Email"
+        !/[,;](?:https?|hxxps?)(?::|\[:\])/i.test(raw)
       )
         x = candidate;
       else {
@@ -648,7 +647,9 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
           return setError("Check the input format");
         }
         if (!rows.length)
-          return setError("Enter one IP, domain, URL or file hash.");
+          return setError(
+            "Enter one IP, domain, URL, file hash or sender email.",
+          );
         setChoices(rows);
         return;
       }
@@ -711,22 +712,7 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
     )
       checks.push(card);
   }
-  const ipServices = [
-    c.abuseLive && "AbuseIPDB",
-    c.ipinfoLive && "IPinfo",
-    c.geo && "GeoJS",
-    c.dns && "Google DNS",
-  ].filter(Boolean);
-  const domainServices = [c.dns && "Google DNS", c.rdap && "registries"].filter(
-    Boolean,
-  );
-  const disclose =
-    !attached &&
-    (c.vtLive ||
-      c.circlLive ||
-      ipServices.length > 0 ||
-      domainServices.length > 0);
-  const notice = disclose ? "intelDisclosure" : undefined;
+  const notice = attached ? undefined : "intelDisclosure";
   return (
     <>
       <section className="intelInput">
@@ -750,7 +736,7 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
               setValue(e.target.value);
               setScope("Domain only");
             }}
-            placeholder="Enter an IP, domain, URL or file hash"
+            placeholder="Enter an IP, domain, URL, file hash or sender email"
           />
           <div className="row">
             {!value.trim().startsWith("{") &&
@@ -784,34 +770,10 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
             </button>
           </div>
         </div>
-        {disclose && (
-          <small className="ipDisclosure" id="intelDisclosure">
-            {c.vtLive && (
-              <strong>
-                Analyze sends public IPs, hostnames and file hashes to
-                VirusTotal. Queries can trigger scanning and appear in its
-                public dataset. Do not enter confidential indicators.{" "}
-              </strong>
-            )}
-            {c.circlLive && "CIRCL receives supported file hashes. "}
-            {(ipServices.length > 0 || domainServices.length > 0) && (
-              <>
-                Analyze sends{" "}
-                {[
-                  ipServices.length > 0 &&
-                    "public IPs to " + ipServices.join(", "),
-                  domainServices.length > 0 &&
-                    "domains to " + domainServices.join(" and "),
-                ]
-                  .filter(Boolean)
-                  .join(" and ")}
-                .{" "}
-                {c.dns &&
-                  c.ipinfoLive &&
-                  "IPinfo also checks one resolved public IP. "}
-              </>
-            )}
-            <a href="#settings">Manage live lookups</a>
+        {notice && (
+          <small className="ipDisclosure" id={notice}>
+            Use public indicators only. Change or disable lookup sources in{" "}
+            <a href="#settings">Settings</a>.
           </small>
         )}
         {!row && /^h(?:tt|xx)ps?(?::|\[:\])/i.test(value.trim()) && (
@@ -844,13 +806,29 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
         <>
           <section className="intelSummary">
             <div className="intelTitle">
-              <h2>Investigation summary</h2>
+              <h2>
+                {row.type === "Email"
+                  ? "Sender domain"
+                  : "Investigation summary"}
+              </h2>
               <span>
-                {row.type} · {defang(indicator!)}
+                {row.type === "Email"
+                  ? defang(row.host!)
+                  : row.type + " · " + defang(indicator!)}
               </span>
             </div>
             <Assessment result={result} />
-            <Overview cards={cards} reports={reports} isHost={isHost} />
+            {row.type === "Email" ? (
+              eligible(row) && (
+                <SenderOverview
+                  key={row.host}
+                  cards={cards}
+                  reports={reports}
+                />
+              )
+            ) : (
+              <Overview cards={cards} reports={reports} isHost={isHost} />
+            )}
             {fileData && <FileProfile key={row.value} data={fileData} />}
             {circl && <CirclResult card={circl} vt={fileData} />}
             {isHost && <HostProfile key={row.value} cards={cards} />}
@@ -860,7 +838,8 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
               .map((x) => (
                 <p key={x}>{x}</p>
               ))}
-            {!fileData &&
+            {row.type !== "Email" &&
+              !fileData &&
               (!row.type.startsWith("IP") || row.scope !== "Public") &&
               (row.type === "URL" || row.type === "Domain" ? (
                 <details>
@@ -908,6 +887,181 @@ export function Intel({ c, reset }: { c: Config; reset: () => void }) {
           )}
         </>
       )}
+    </>
+  );
+}
+function SenderOverview({
+  cards,
+  reports,
+}: {
+  cards: Card[];
+  reports: Map<string, string>;
+}) {
+  const find = (name: string) => cards.find((c) => c.name === name);
+  const vt = find("VirusTotal · live"),
+    rdap = find("Registry RDAP"),
+    host = find("Host network · IPinfo"),
+    abuse = find("Host IP · AbuseIPDB"),
+    local = find("Sender domain"),
+    dns = find("Google Public DNS"),
+    disposable = find("Disposable Email Domains");
+  const status = (card?: Card) =>
+    !card
+      ? "Disabled"
+      : card.status === "Loading"
+        ? "Checking…"
+        : card.status === "Retrieved" || card.status === "Use ICANN Lookup"
+          ? "Not reported"
+          : card.status;
+  const reg = rdap?.data?.registration
+    ? rdap
+    : vt?.data?.registration
+      ? vt
+      : rdap;
+  const age = reg?.data?.["Age (days)"];
+  const date = reg?.data?.registration?.slice(0, 10);
+  const company =
+    rdap?.data?.registrantOrg || vt?.data?.["Registered organization"];
+  const address = host?.data?.address || abuse?.data?.address;
+  const ips = [dns?.data?.A, dns?.data?.AAAA]
+    .filter((v) => v && v !== "Unavailable")
+    .join("\n");
+  const ratio = vt?.data?.["Malicious engines"];
+  const rep = ratio
+    ? ratio + " malicious · " + vt?.data?.["Suspicious engines"] + " suspicious"
+    : vt?.data?.["Engine results"] || status(vt);
+  const score = abuse?.data?.["Abuse confidence"];
+  const network = [
+    host?.data?.["as name"] || host?.data?.asn,
+    host?.data?.country,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const profile = disposable?.data?.["Disposable email"]?.startsWith("Listed")
+    ? "Disposable domain"
+    : local?.data?.["Provider type"];
+  const checks = [
+    ["VirusTotal", rep],
+    ...["HaGeZi TIF Mini", "TweetFeed · domain"].map((name) => [
+      name,
+      status(find(name)),
+    ]),
+    [
+      "Registration",
+      date
+        ? date +
+          (age !== undefined ? " · " + age + " days" : "") +
+          " · " +
+          (reg === vt ? "VirusTotal" : "RDAP")
+        : status(reg),
+    ],
+    [
+      "Registered organization",
+      company || (!rdap?.data && !vt?.data ? status(rdap) : "Not disclosed"),
+    ],
+    [
+      "Disposable email",
+      disposable?.data?.["Disposable email"] || status(disposable),
+    ],
+    [
+      "Domain IPs",
+      ips
+        ? ips.split("\n").join(", ")
+        : dns?.data?.A === "Unavailable" || dns?.data?.AAAA === "Unavailable"
+          ? "Unavailable"
+          : dns?.data
+            ? "No public address"
+            : status(dns),
+    ],
+    ...["MX", "SPF", "DMARC"].map((name) => [
+      name,
+      dns?.data?.[name] || status(dns),
+    ]),
+    ["IPinfo", network || status(host)],
+    [
+      "AbuseIPDB",
+      score
+        ? score + " · " + abuse?.data?.Reports + " reports · " + address
+        : status(abuse),
+    ],
+    ...["Brand impersonation", "Suspicious characters", "Provider type"].map(
+      (name) => [name, local?.data?.[name] || status(local)],
+    ),
+  ];
+  return (
+    <>
+      <div className="intelOverview emailOverview">
+        <div className="intelVirus">
+          <h3>
+            <ProviderLink label="VirusTotal" href={reports.get("VirusTotal")} />
+          </h3>
+          <strong>
+            {ratio
+              ? ratio + " malicious"
+              : status(vt) === "Not reported"
+                ? rep
+                : status(vt)}
+          </strong>
+          <span>
+            {ratio
+              ? vt?.data?.["Suspicious engines"] + " suspicious"
+              : "Domain reputation"}
+          </span>
+        </div>
+        <div className="intelNetwork">
+          <h3>
+            <ProviderLink
+              label="Registration"
+              href={reg === vt ? reports.get("VirusTotal") : rdap?.link}
+            />
+          </h3>
+          <strong>{date || status(reg)}</strong>
+          <span>
+            {age !== undefined ? age + " days · " : ""}
+            {company || profile || status(local)}
+          </span>
+        </div>
+        <div className="intelAbuse">
+          <h3>
+            <ProviderLink label="AbuseIPDB" href={abuse?.link} /> · Domain IP
+          </h3>
+          <strong>{score ? score + " abuse confidence" : status(abuse)}</strong>
+          <span>
+            {address && <ProviderLink label={address} href={host?.link} />}
+            {network && " · " + network}
+          </span>
+        </div>
+      </div>
+      <div className="mailPolicy">
+        {["MX", "SPF", "DMARC"].map((k) => {
+          const val = dns?.data?.[k] || status(dns);
+          return (
+            <div key={k}>
+              <b>{k}</b>
+              <span title={val}>
+                {k === "MX" && val.includes(", ")
+                  ? val.split(", ").length + " mail servers"
+                  : val}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      <details className="emailChecks">
+        <summary>All 15 sender checks</summary>
+        <ul>
+          {checks.map(([label, val]) => (
+            <li data-email-check key={label}>
+              <span>{label}</span>
+              <strong>{val}</strong>
+            </li>
+          ))}
+        </ul>
+        <small>
+          DNS records describe the domain’s published policies. The domain IP
+          can be shared and may differ from the sending mail server.
+        </small>
+      </details>
     </>
   );
 }

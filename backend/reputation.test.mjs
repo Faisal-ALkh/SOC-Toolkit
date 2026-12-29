@@ -523,3 +523,53 @@ test("Missing binding fails closed; a stuck operation is aborted", async (t) => 
   );
   assert.equal(signal.aborted, true);
 });
+test("Four distinct credentials handle 16 requests, suppressing the 17th", async (t) => {
+  const seen = [];
+  const { post } = await fresh(t, async (_, opts) => {
+    seen.push(opts.headers["x-apikey"]);
+    return new Response(null, { status: 404 });
+  });
+  const bindings = {
+    ...env,
+    VT_API_KEY2: "slot2",
+    VT_API_KEY3: "slot3",
+    VT_API_KEY4: "slot4",
+  };
+  const results = await Promise.all(
+    Array.from({ length: 17 }, async () =>
+      (await post({ ...sample, abuse: false }, origin, bindings)).json(),
+    ),
+  );
+  assert.deepEqual(
+    seen,
+    [env.VT_API_KEY, "slot2", "slot3", "slot4"].flatMap((v) =>
+      Array(4).fill(v),
+    ),
+  );
+  assert.equal(results[16].vt.status, "limited");
+});
+test("Daily UTC counters roll over per key, survive restarts and preserve the rolling minute", () => {
+  let state = {};
+  const next = (now) => reserve(state, "vt", [0, 1, 2, 3], now);
+  for (let i = 0; i < 2000; i++) {
+    const now = Math.floor(i / 4) * 60000;
+    assert.equal(next(now).slot, Math.floor(i / 500));
+    if (i % 500 === 499) state = JSON.parse(JSON.stringify(state));
+  }
+  assert.deepEqual(state.daily.used, [500, 500, 500, 500]);
+  assert.equal(next(86399999).status, "limited");
+  assert.equal(next(86400000).slot, 0);
+  assert.deepEqual(state.daily.used, [1, 0, 0, 0]);
+  state = {};
+  for (let i = 0; i < 4; i++) assert.equal(next(86399999).slot, 0);
+  assert.equal(next(86400000).slot, 1);
+  assert.equal(next(86459999).slot, 0);
+});
+test("A key with one daily slot left hands the very next reservation to the second", () => {
+  const s = { daily: { day: 0, used: [499, 0, 0, 0] } };
+  assert.deepEqual(
+    [0, 1].map(() => reserve(s, "vt", [0, 1, 2, 3], 1000).slot),
+    [0, 1],
+  );
+  assert.deepEqual(s.daily.used, [500, 1, 0, 0]);
+});

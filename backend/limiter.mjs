@@ -8,7 +8,7 @@ export function reserve(state, provider, slots, now) {
   // remaining lifetime, so upgrading cannot accidentally grant a fresh burst.
   if (state.times) {
     const legacy = state.times.filter(active);
-    state.windows = Array.from({ length: vt ? 3 : 1 }, () => [...legacy]);
+    state.windows = Array.from({ length: vt ? 4 : 1 }, () => [...legacy]);
     delete state.times;
     delete state.last;
   }
@@ -17,15 +17,32 @@ export function reserve(state, provider, slots, now) {
     (n) =>
       Number.isInteger(n) &&
       n >= 0 &&
-      n < (vt ? 3 : 1) &&
+      n < (vt ? 4 : 1) &&
       !(state.auth?.[n] > now),
   );
   if (!eligible.length) return { status: "unauthorized" };
   if (state.until > now) return { status: "limited" };
+  // UTC day is separate from the rolling minute. Reserve before sending,
+  // including failures, so concurrent requests cannot overbook a key.
+  const day = Math.floor(now / 86400000);
+  if (vt && (!state.daily || state.daily.day < day)) {
+    state.daily = {
+      day,
+      used: Array.from(
+        { length: 4 },
+        (_, i) =>
+          (state.windows[i] ?? []).filter(
+            (t) => Math.floor(t / 86400000) === day,
+          ).length,
+      ),
+    };
+  }
   for (const slot of eligible) {
+    if (vt && state.daily.used[slot] >= 500) continue;
     const window = (state.windows[slot] ?? []).filter(active);
     if (window.length >= cap) continue;
     window.push(now);
+    if (vt) state.daily.used[slot]++;
     state.windows[slot] = window;
     return { status: "ok", slot };
   }

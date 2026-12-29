@@ -36,10 +36,10 @@ const pages = [
     title: "IOC Intelligence",
     icon: SearchCode,
     description:
-      "Check an IP, domain, URL or file hash and see the evidence behind its verdict.",
-    tags: ["IP", "Domain", "URL", "Hash"],
+      "Check an IP, domain, URL, file hash or sender email and see the evidence behind its verdict.",
+    tags: ["IP", "Domain", "URL", "Hash", "Email"],
     about:
-      "Analyze an IP address, domain, URL or file hash against reputation lists and the sources enabled in Settings. Open Sources to compare the evidence. An Unknown verdict means there is too little evidence to decide whether an indicator is safe.",
+      "Analyze an IP address, domain, URL, file hash or sender email. Email checks assess the domain and its public infrastructure. They cannot authenticate a message or verify a mailbox. Open Sources to compare the evidence. An Unknown verdict means there is too little evidence to decide whether an indicator is safe.",
   },
   {
     id: "decoder",

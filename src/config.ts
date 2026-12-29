@@ -24,6 +24,7 @@ export const sources = {
   database: "DB-IP Lite ranges",
   ipsum: "IPsum, CINS Army and Feodo Tracker",
   domainLists: "Domain lists",
+  disposable: "Disposable email domains",
   urlLists: "Full URL lists",
   hashLists: "File hash lists",
   vtLive: "VirusTotal live",

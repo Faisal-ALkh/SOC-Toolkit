@@ -175,7 +175,7 @@ test("One reputation request shares only a validated address, hostname or file d
     "http://localhost/about",
     "secret.example.org",
     "https://8.8.8.8/?token=private",
-    "user@example.org",
+    "user@host.internal",
     "ab12".repeat(32),
   ])
     assert.deepEqual(reports(input), [], input);
