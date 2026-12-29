@@ -62,6 +62,7 @@ export function Settings({ c, patch, team, setTeam }: Props) {
           "ipsum",
           "domainLists",
           "disposable",
+          "mailboxList",
           "urlLists",
           "hashLists",
         ])}
@@ -79,11 +80,13 @@ export function Settings({ c, patch, team, setTeam }: Props) {
           registries can receive domains. With DNS and live IPinfo enabled,
           IPinfo checks the first public IP resolved for a hostname. CIRCL
           checks MD5, SHA-1 and SHA-256 hashes against known files. URL paths
-          and files stay local. Sender checks keep the mailbox name in your
-          browser. Enabled sources can receive the domain and its first resolved
-          public IP. AbuseIPDB checks that IP when DNS is enabled. Cert Spotter
-          receives the sender domain. Headers stay local. Checking a reported
-          relay IP separately sends only that IP to enabled IP services.
+          and files stay local. Stop Forum Spam receives an MD5 hash of the
+          complete address through Cloudflare. This hash can identify the
+          address. Sefinek checks run in the browser. Enabled sources can
+          receive the domain and its first resolved public IP. AbuseIPDB checks
+          that IP when DNS is enabled. Cert Spotter receives the sender domain.
+          Headers stay local. Checking a reported relay IP separately sends only
+          that IP to enabled IP services.
         </p>
         {list([
           "vtLive",
@@ -94,6 +97,7 @@ export function Settings({ c, patch, team, setTeam }: Props) {
           "dns",
           "rdap",
           "certs",
+          "forumSpam",
         ])}
       </section>
       <section className="teamImport">

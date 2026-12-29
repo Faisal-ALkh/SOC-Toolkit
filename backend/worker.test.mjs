@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "./worker.mjs";
+import { reserve, pause } from "./limiter.mjs";
 
 const origin = "https://faisal-alkh.github.io";
 const url = "https://example.org/v1/ipinfo";
@@ -196,4 +197,186 @@ test("CIRCL distinguishes a confirmed miss, mismatch, quota and provider failure
     assert.equal(result.status, expected);
     assert.equal(await result.text(), "");
   }
+});
+
+const digest = "abcd".repeat(8);
+const endpoint = "https://example.org/v1/forum-spam";
+function forumClient() {
+  const state = {};
+  const env = {
+    VT_API_KEY: token,
+    RATE_LIMITER: {
+      getByName(name) {
+        assert.equal(name, "forum-spam");
+        return {
+          reserve(key, slots) {
+            assert.equal(key, name);
+            return reserve(state, key, slots, Date.now());
+          },
+          pause(slot, reason, until) {
+            pause(state, slot, reason, until);
+          },
+        };
+      },
+    },
+  };
+  const post = (body = digest, options = {}, path = endpoint, bindings = env) =>
+    worker.fetch(
+      new Request(path, {
+        method: "POST",
+        headers: {
+          Origin: origin,
+          "Content-Type": "text/plain",
+          "Content-Length": String(body.length),
+          ...options,
+        },
+        body,
+      }),
+      bindings,
+    );
+  return { post, state };
+}
+
+test("Forum spam accepts only exact lowercase email digests from the site and fails closed without a budget", async (t) => {
+  const f = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  const { post, state } = forumClient();
+  for (const bad of [
+    digest.toUpperCase(),
+    digest + "0",
+    digest.slice(1),
+    digest.slice(1) + "\n",
+    digest.slice(1) + "@",
+    "test@example.invalid",
+    "g".repeat(32),
+  ]) {
+    assert.equal((await post(bad)).status, 400);
+  }
+  assert.equal((await post(digest, { "Content-Length": "31" })).status, 400);
+  assert.equal(
+    (await post(digest, { "Content-Encoding": "gzip" })).status,
+    400,
+  );
+  assert.equal(
+    (await post(digest, { Origin: "https://other.example.org" })).status,
+    403,
+  );
+  assert.equal(
+    (await post(digest, { "Content-Type": "application/json" })).status,
+    415,
+  );
+  assert.equal((await post(digest, {}, endpoint + "?value=test")).status, 404);
+  assert.equal((await post(digest, {}, endpoint, {})).status, 503);
+  assert.equal(
+    (
+      await worker.fetch(
+        new Request(endpoint, { headers: { Origin: origin } }),
+        {},
+      )
+    ).status,
+    405,
+  );
+  assert.deepEqual(state, {});
+  assert.equal(f.mock.callCount(), 0);
+});
+
+test("Forum spam uses hash-only HTTPS POST and returns a small, nonidentifying summary", async (t) => {
+  const { post, state } = forumClient();
+  const f = t.mock.method(globalThis, "fetch", async (target, opts) => {
+    assert.equal(target, "https://api.stopforumspam.org/api");
+    assert.equal(opts.method, "POST");
+    assert.equal(opts.redirect, "error");
+    assert.equal(opts.body, "emailhash=" + digest + "&json=1");
+    assert.deepEqual(opts.headers, {
+      "Content-Type": "application/x-www-form-urlencoded",
+      Accept: "application/json",
+    });
+    return Response.json({
+      success: 1,
+      debug: token,
+      emailhash: {
+        value: digest.toUpperCase(),
+        appears: 1,
+        frequency: 4,
+        lastseen: "2024-05-06 19:20:11",
+        debug: digest,
+      },
+    });
+  });
+  const r = await post();
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get("Cache-Control"), "no-store");
+  assert.equal(r.headers.get("Access-Control-Allow-Origin"), origin);
+  assert.deepEqual(await r.json(), {
+    reported: true,
+    count: 4,
+    lastSeen: "2024-05-06",
+  });
+  assert.equal(f.mock.callCount(), 1);
+  assert.ok(!JSON.stringify(state).includes(digest));
+});
+
+test("Forum spam distinguishes misses, invalid dates, mismatches, oversize data and outages", async (t) => {
+  const { post } = forumClient();
+  const negative = { value: digest, appears: 0, frequency: 0 };
+  const reply = (extra) =>
+    Response.json({ success: 1, emailhash: { ...negative, ...extra } });
+  let response = reply({ lastseen: "2023-01-02 00:00:00" });
+  t.mock.method(globalThis, "fetch", async () => response);
+  assert.deepEqual(await (await post()).json(), { reported: false, count: 0 });
+  for (const date of ["2024-02-31 00:00:00", "9999-01-01 12:00:00", digest]) {
+    response = reply({ appears: 1, frequency: 2, lastseen: date });
+    assert.deepEqual(await (await post()).json(), { reported: true, count: 2 });
+  }
+  for (response of [
+    reply({ value: "a".repeat(32) }),
+    reply({ value: null }),
+    reply({ frequency: -1 }),
+    reply({ appears: 1 }),
+    reply({ appears: 2 }),
+    reply({ frequency: 4 }),
+    reply({ frequency: "0" }),
+    Response.json({ success: 0, emailhash: negative }),
+    Response.json({ success: 1, error: token, emailhash: negative }),
+    reply({ extra: "x".repeat(8193) }),
+    new Response(token),
+    new Response(token, { status: 503 }),
+    new Response(null, { status: 204 }),
+  ]) {
+    const r = await post();
+    assert.equal(r.status, 502);
+    assert.equal(await r.text(), "");
+  }
+});
+
+test("Forum spam honors Retry-After for everyone and prevents fan-out while paused", async (t) => {
+  const { post, state } = forumClient();
+  const f = t.mock.method(
+    globalThis,
+    "fetch",
+    async () =>
+      new Response(token, { status: 429, headers: { "Retry-After": "120" } }),
+  );
+  const before = Date.now();
+  const limit = await post();
+  assert.equal(limit.status, 429);
+  assert.equal(await limit.text(), "");
+  assert.ok(state.until >= before + 120000);
+  assert.equal((await post("1".repeat(32))).status, 429);
+  assert.equal(f.mock.callCount(), 1);
+});
+
+test("Forum spam budget caps bursts and the rolling day without retaining identifiers", () => {
+  const state = {};
+  const hour = 3600000;
+  const t = Date.UTC(2025, 0, 1);
+  const take = (ms) => reserve(state, "forum-spam", [0], t + ms).status;
+  for (let i = 0; i < 30; i++) assert.equal(take(0), "ok");
+  assert.equal(take(59999), "limited");
+  for (let i = 30; i < 20000; i++)
+    assert.equal(take(Math.floor(i / 30) * 60000), "ok");
+  assert.equal(take(23 * hour), "limited");
+  assert.equal(take(24 * hour), "limited");
+  assert.equal(take(25 * hour), "ok");
+  assert.ok(state.recent.length <= 30);
+  assert.ok(state.hours.length <= 25);
 });

@@ -488,6 +488,7 @@ test("Only legacy provider opt-outs survive a reload", () => {
     ...defaults,
     dns: false,
     certs: false,
+    forumSpam:false,
     ipinfo: false,
     ipinfoLive: false,
     vtLive: false,

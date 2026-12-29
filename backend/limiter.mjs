@@ -1,6 +1,28 @@
-// A single Durable Object reserves all slots synchronously for each provider.
-// Only timestamps and numeric slots persist. The provider's 429 is global.
+// Retain the partially overlapping hour too, so no rolling 24-hour interval
+// can exceed 20,000 reservations. Bound persisted data to 25 hourly counts
+// and 30 recent timestamps, with no client or query identifiers.
+function reserveForum(state, now) {
+  if (state.until > now) return { status: "limited" };
+  const hour = Math.floor(now / 3600000);
+  const hours = (state.hours ?? []).filter(([h]) => h >= hour - 24);
+  const recent = (state.recent ?? []).filter((t) => t > now - 60000);
+  if (
+    recent.length >= 30 ||
+    hours.reduce((n, [, used]) => n + used, 0) >= 20000
+  )
+    return { status: "limited" };
+  const current = hours.find(([h]) => h === hour);
+  if (current) current[1]++;
+  else hours.push([hour, 1]);
+  recent.push(now);
+  state.recent = recent;
+  state.hours = hours;
+  return { status: "ok", slot: 0 };
+}
+
+// A separate Durable Object reserves capacity synchronously for each provider.
 export function reserve(state, provider, slots, now) {
+  if (provider === "forum-spam") return reserveForum(state, now);
   const vt = provider === "vt";
   const cap = vt ? 4 : 12;
   const active = (t) => t > now - 60000;
@@ -37,12 +59,20 @@ export function reserve(state, provider, slots, now) {
       ),
     };
   }
-  for (const slot of eligible) {
+  // Store the cursor with the reservations, independently of the day/window.
+  // A declined request never advances it. Slot numbers stay stable across gaps.
+  const start = vt ? (state.nextSlot ?? 0) : 0;
+  for (let offset = 0; offset < (vt ? 4 : 1); offset++) {
+    const slot = (start + offset) % 4;
+    if (!eligible.includes(slot)) continue;
     if (vt && state.daily.used[slot] >= 500) continue;
     const window = (state.windows[slot] ?? []).filter(active);
     if (window.length >= cap) continue;
     window.push(now);
-    if (vt) state.daily.used[slot]++;
+    if (vt) {
+      state.daily.used[slot]++;
+      state.nextSlot = (slot + 1) % 4;
+    }
     state.windows[slot] = window;
     return { status: "ok", slot };
   }

@@ -9,6 +9,9 @@ import { parse } from "tldts";
 import { classify, type Row } from "./ioc";
 import { emailLocal, emailDns, disposableEmail } from "./email";
 import { mailHistory } from "./mailHistory";
+import { localMailbox, mailboxAddress } from "./mailbox";
+import { md5 } from "@noble/hashes/legacy.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
 import type { Config } from "./config";
 export type Evidence = Record<string, string>;
 export type Card = {
@@ -111,7 +114,7 @@ async function readResponse(r: Response, maxLength: number) {
   return s + decoder.decode();
 }
 async function workerRequest(
-  endpoint: "ipinfo" | "reputation" | "circl",
+  endpoint: "ipinfo" | "reputation" | "circl" | "forum-spam",
   body: string,
   signal: AbortSignal,
 ): Promise<unknown> {
@@ -130,12 +133,52 @@ async function workerRequest(
       redirect: "error",
     },
   );
+  if (
+    endpoint === "forum-spam" &&
+    response.status !== 200 &&
+    response.status !== 429
+  )
+    throw Error("Unavailable");
   const text = await readResponse(
     response,
     endpoint === "reputation" ? 65536 : 4096,
   );
   signal.throwIfAborted();
   return JSON.parse(text);
+}
+// Only the exact-address digest required by the provider crosses this boundary.
+// It is a lookup identifier, not confidential or anonymous.
+async function forumEvidence(
+  email: string,
+  signal: AbortSignal,
+): Promise<Evidence> {
+  const address = mailboxAddress(email);
+  if (!address) throw Error("Unavailable");
+  const digest = bytesToHex(md5(new TextEncoder().encode(address)));
+  const result = await workerRequest("forum-spam", digest, signal);
+  if (!result || typeof result !== "object") throw Error("Unavailable");
+  const { reported, count, lastSeen } = result as Record<string, unknown>;
+  if (
+    typeof count !== "number" ||
+    !Number.isSafeInteger(count) ||
+    count < 0 ||
+    reported !== count > 0
+  )
+    throw Error("Unavailable");
+  const out: Evidence = {
+    Lookup: reported ? "Reported" : "No reports",
+    "Match scope": "Exact email address · forum and blog spam",
+    Reports: String(count),
+  };
+  if (
+    reported &&
+    typeof lastSeen === "string" &&
+    /^\d{4}-\d\d-\d\d$/.test(lastSeen) &&
+    Date.parse(lastSeen) <= Date.now() &&
+    new Date(lastSeen).toISOString().slice(0, 10) === lastSeen
+  )
+    out["Last seen"] = lastSeen;
+  return out;
 }
 async function ipinfoEvidence(
   ip: string,
@@ -695,6 +738,16 @@ export function plan(row: Row, c: Config, full = false) {
           "https://github.com/Phishing-Database/Phishing.Database",
           (signal) => mailHistory(v, signal),
         );
+      if (c.mailboxList)
+        check(
+          "Sefinek",
+          "https://github.com/sefinek/Blacklisted-Emails",
+          (signal) => localMailbox(row.value, signal),
+        );
+      if (c.forumSpam)
+        check("Stop Forum Spam", "https://www.stopforumspam.com/", (signal) =>
+          forumEvidence(row.value, signal),
+        );
       if (c.certs) {
         const ct =
           "https://api.certspotter.com/v1/issuances?domain=" +
@@ -937,7 +990,9 @@ export function summary(row: Row, cards: Card[]) {
     "Disposable email",
     "Brand impersonation",
     "Suspicious characters",
-    "Provider type",
+    "Lookup",
+    "Last seen",
+    "Last synced",
     "city",
     "region",
     "country",
@@ -956,9 +1011,6 @@ export function summary(row: Row, cards: Card[]) {
     "Domain existence",
     "Mail infrastructure",
     "Spoofing protection",
-    "MX",
-    "SPF",
-    "DMARC",
     "URL history",
     "Tags",
     "Validity periods",

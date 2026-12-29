@@ -659,6 +659,42 @@ details.intelSourcePanel {
   padding: 13px 0;
   border-bottom: 1px solid var(--border);
 }
+.exactAddress {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 22px;
+  font-size: 13px;
+  margin: 14px 0;
+}
+.exactAddress strong {
+  color: var(--muted);
+  font-weight: 600;
+}
+.exactAddress > div {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.exactAddress span {
+  font-weight: 550;
+}
+.exactAddress [data-hit="true"] span {
+  color: #ffc46b;
+}
+.light .exactAddress [data-hit="true"] span {
+  color: #8d4c00;
+}
+@container (max-width:670px) {
+  .exactAddress {
+    display: grid;
+    gap: 6px;
+  }
+  .exactAddress > div {
+    display: grid;
+    grid-template-columns: minmax(128px, 43%) 1fr;
+  }
+}
 .mailPolicy > div {
   display: flex;
   gap: 8px;

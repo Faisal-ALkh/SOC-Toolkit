@@ -25,6 +25,8 @@ export const sources = {
   ipsum: "IPsum, CINS Army and Feodo Tracker",
   domainLists: "Domain lists",
   disposable: "Disposable email domains",
+  mailboxList: "Sefinek · exact email",
+  forumSpam: "Stop Forum Spam · exact email",
   urlLists: "Full URL lists",
   hashLists: "File hash lists",
   vtLive: "VirusTotal live",
@@ -79,6 +81,7 @@ export function sessionDefaults(saved: string | null): Config {
       c.vtLive = false;
     if (old.abuse === false) c.abuseLive = false;
     if (!c.vtLive || old.circl === false) c.circlLive = false;
+    if (!c.certs || !c.vtLive || !c.abuseLive) c.forumSpam = false;
     return c;
   } catch {
     return defaults;

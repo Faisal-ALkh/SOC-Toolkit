@@ -4,35 +4,36 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "network-data": "node scripts/network-data.mjs && node scripts/reputation.mjs && node scripts/ipinfo.mjs && node scripts/domains.mjs && node scripts/hashes.mjs && node scripts/observations.mjs && node scripts/email.mjs",
+    "network-data": "node scripts/network-data.mjs && node scripts/reputation.mjs && node scripts/ipinfo.mjs && node scripts/domains.mjs && node scripts/hashes.mjs && node scripts/observations.mjs && node scripts/email.mjs && node scripts/mailbox.mjs",
     "build": "tsc && vite build",
     "lint": "eslint src",
     "test": "node --test backend/worker.test.mjs backend/reputation.test.mjs && tsx --test tests/unit.ts tests/*.test.ts",
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.2.0",
+    "@js-temporal/polyfill": "^0.5.1",
+    "@noble/hashes": "2.5.1",
+    "ipaddr.js": "^2.3.0",
+    "lucide-react": "^0.577.0",
+    "papaparse": "^5.5.3",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "lucide-react": "^0.577.0",
-    "ipaddr.js": "^2.3.0",
-    "tldts": "^7.0.0",
-    "papaparse": "^5.5.3",
-    "@js-temporal/polyfill": "^0.5.1",
-    "@fontsource-variable/inter": "^5.2.0"
+    "tldts": "^7.0.0"
   },
   "devDependencies": {
-    "vite": "^7.3.0",
-    "typescript": "^5.9.3",
+    "@playwright/test": "^1.58",
+    "@tailwindcss/vite": "^4",
+    "@types/node": "^24",
+    "@types/papaparse": "^5",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "@types/papaparse": "^5",
-    "@types/node": "^24",
-    "@playwright/test": "^1.58",
-    "tsx": "^4",
     "eslint": "^9",
-    "typescript-eslint": "^8",
-    "@tailwindcss/vite": "^4",
+    "prettier": "^3",
     "tailwindcss": "^4",
-    "prettier": "^3"
+    "tsx": "^4",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8",
+    "vite": "^7.3.0"
   }
 }

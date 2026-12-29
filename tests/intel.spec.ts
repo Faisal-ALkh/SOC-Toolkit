@@ -1,4 +1,5 @@
 import { baseURL } from "./target";
+import { createHash } from "node:crypto";
 import {
   test,
   expect,
@@ -1394,6 +1395,17 @@ test("Sender-only checks keep the mailbox private and scope related-IP enrichmen
   await intercept(page, async (route, url) => {
     const data = route.request().postData() || "";
     seen.push(decodeURIComponent(url.href) + data);
+    if (url.pathname === "/v1/forum-spam") {
+      expect(data).toBe(
+        createHash("md5")
+          .update("confidential.tag+private@example.org")
+          .digest("hex"),
+      );
+      return route.fulfill({
+        headers,
+        json: { reported: true, count: 6, lastSeen: "2025-08-01" },
+      });
+    }
     if (url.href === reputationURL.href) {
       const req = JSON.parse(data);
       bodies.push(req);
@@ -1447,8 +1459,13 @@ test("Sender-only checks keep the mailbox private and scope related-IP enrichmen
   await page.goto("./#intelligence");
   await analyze(page, "confidential.tag+private[@]example[.]org");
   const details = page.locator(".emailChecks");
-  await expect(details.locator("[data-email-check]")).toHaveCount(27);
+  await expect(details.locator("[data-email-check]")).toHaveCount(29);
   await expect(details).toHaveJSProperty("open", false);
+  await expect(page.locator(".exactAddress")).toContainText(
+    "6 reports · last seen 2025-08-01",
+  );
+  await expect(page.locator(".intelVerdict h3")).toHaveText("Suspicious");
+  await expect(page.locator(".intelVerdict")).toContainText("Stop Forum Spam");
   await expect(page.locator(".emailOverview")).toContainText("13/100");
   await expect(page.locator(".emailOverview")).toContainText("Example Network");
   await expect(page.locator(".mailPolicy")).toContainText("Reject");
@@ -1466,6 +1483,8 @@ test("Sender-only checks keep the mailbox private and scope related-IP enrichmen
     "VirusTotal live",
     "Registry RDAP",
     "Cert Spotter · sender domains",
+    "Stop Forum Spam · exact email",
+    "Sefinek · exact email",
   ])
     await page.getByLabel(label, { exact: true }).uncheck();
   await page.goto("./#intelligence");
@@ -1474,5 +1493,6 @@ test("Sender-only checks keep the mailbox private and scope related-IP enrichmen
   await expect(page.locator(".intelVerdict h3")).toHaveText("Suspicious");
   await expect(page.locator(".intelVerdict")).toContainText("lookalike");
   await expect(page.locator(".mailPolicy")).toContainText("Disabled");
+  await expect(page.locator(".exactAddress")).toContainText("Disabled");
   expect(seen).toHaveLength(before);
 });

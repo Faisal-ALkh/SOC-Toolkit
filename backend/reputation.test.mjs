@@ -425,7 +425,7 @@ test("Three distinct credentials each get four reservations, then stop before fe
   );
   assert.deepEqual(
     seen,
-    [env.VT_API_KEY, "second", "third"].flatMap((key) => Array(4).fill(key)),
+    Array.from({ length: 4 }, () => [env.VT_API_KEY, "second", "third"]).flat(),
   );
   assert.equal(results.filter((r) => r.vt.status === "limited").length, 2);
   assert.doesNotMatch(JSON.stringify(results), /vt-fixture|second|third/);
@@ -451,8 +451,7 @@ test("Blank and duplicate credentials cannot multiply capacity", async (t) => {
 test("Per-slot windows release only expired reservations and retain provider cooldowns", () => {
   const state = {};
   const next = (t) => reserve(state, "vt", [0, 1, 2], t);
-  for (let i = 0; i < 12; i++)
-    assert.equal(next(i * 1000).slot, Math.floor(i / 4));
+  for (let i = 0; i < 12; i++) assert.equal(next(i * 1000).slot, i % 3);
   assert.equal(next(59999).status, "limited");
   assert.equal(next(60000).slot, 0);
   assert.equal(next(60000).status, "limited");
@@ -463,7 +462,7 @@ test("Per-slot windows release only expired reservations and retain provider coo
     reserve(JSON.parse(JSON.stringify(state)), "vt", [0, 1, 2], 120000).status,
     "limited",
   );
-  assert.equal(next(150000).slot, 1);
+  assert.equal(next(150000).slot, 2);
   assert.equal(next(160000).slot, 0);
 });
 test("Upgrade preserves active timestamps and cooldowns without a fresh burst", () => {
@@ -542,9 +541,12 @@ test("Four distinct credentials handle 16 requests, suppressing the 17th", async
   );
   assert.deepEqual(
     seen,
-    [env.VT_API_KEY, "slot2", "slot3", "slot4"].flatMap((v) =>
-      Array(4).fill(v),
-    ),
+    Array.from({ length: 4 }, () => [
+      env.VT_API_KEY,
+      "slot2",
+      "slot3",
+      "slot4",
+    ]).flat(),
   );
   assert.equal(results[16].vt.status, "limited");
 });
@@ -553,7 +555,7 @@ test("Daily UTC counters roll over per key, survive restarts and preserve the ro
   const next = (now) => reserve(state, "vt", [0, 1, 2, 3], now);
   for (let i = 0; i < 2000; i++) {
     const now = Math.floor(i / 4) * 60000;
-    assert.equal(next(now).slot, Math.floor(i / 500));
+    assert.equal(next(now).slot, i % 4);
     if (i % 500 === 499) state = JSON.parse(JSON.stringify(state));
   }
   assert.deepEqual(state.daily.used, [500, 500, 500, 500]);
@@ -561,9 +563,11 @@ test("Daily UTC counters roll over per key, survive restarts and preserve the ro
   assert.equal(next(86400000).slot, 0);
   assert.deepEqual(state.daily.used, [1, 0, 0, 0]);
   state = {};
-  for (let i = 0; i < 4; i++) assert.equal(next(86399999).slot, 0);
+  for (let i = 0; i < 4; i++)
+    assert.equal(reserve(state, "vt", [0], 86399999).slot, 0);
   assert.equal(next(86400000).slot, 1);
-  assert.equal(next(86459999).slot, 0);
+  assert.equal(next(86459999).slot, 2);
+  assert.equal(reserve(state, "vt", [0], 86459999).slot, 0);
 });
 test("A key with one daily slot left hands the very next reservation to the second", () => {
   const s = { daily: { day: 0, used: [499, 0, 0, 0] } };
@@ -572,4 +576,31 @@ test("A key with one daily slot left hands the very next reservation to the seco
     [0, 1],
   );
   assert.deepEqual(s.daily.used, [500, 1, 0, 0]);
+  assert.deepEqual(
+    [2, 3, 4].map((i) => reserve(s, "vt", [0, 1, 2, 3], i * 60000).slot),
+    [2, 3, 1],
+  );
+});
+test("Round robin persists through idle hours, restarts and UTC rollovers", () => {
+  let state = {};
+  for (let i = 0; i < 16; i++) {
+    state = JSON.parse(JSON.stringify(state));
+    assert.equal(
+      reserve(state, "vt", [0, 1, 2, 3], (22 + 3 * i) * 3600000).slot,
+      i % 4,
+    );
+  }
+});
+test("Unavailable and missing slots are skipped, rejected requests keep their turn", () => {
+  const state = {
+    daily: { day: 0, used: [500, 4, 10, 2] },
+    windows: [[], [1, 1, 1, 1]],
+  };
+  pause(state, 2, "auth", 3000);
+  assert.equal(reserve(state, "vt", [0, 1, 2, 3], 2).slot, 3);
+  assert.equal(reserve(state, "vt", [0, 1, 2], 3).status, "limited");
+  assert.equal(state.nextSlot, 0);
+  assert.equal(reserve(state, "vt", [0, 1, 2, 3], 3000).slot, 2);
+  assert.equal(reserve(state, "vt", [0, 1, 2], 60001).slot, 1);
+  assert.equal(reserve(state, "vt", [0, 1, 2, 3], 60002).slot, 2);
 });

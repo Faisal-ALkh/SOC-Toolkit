@@ -24,6 +24,10 @@ type Verdict = {
 // Only trusted feed adapters supply these keys. Network metadata, list counts
 // and community reports alone never establish a malicious verdict.
 function match(card: Card) {
+  if (card.name === "Stop Forum Spam" && card.data?.Lookup === "Reported")
+    return "Stop Forum Spam has reports for this exact address.";
+  if (card.name === "Sefinek" && card.data?.Lookup === "Listed")
+    return "Sefinek lists this address for spam or fraud.";
   const check = card.data?.["List check"];
   if (!check || card.status !== check) return;
   switch (card.name) {
@@ -170,6 +174,15 @@ export function verdict(
       vt = get("VirusTotal · live");
     const signals: string[] = [];
     const history = get("URL history");
+    for (const card of cards) {
+      if (
+        (card.name === "Stop Forum Spam" || card.name === "Sefinek") &&
+        !card.data?.Freshness
+      ) {
+        const reason = match(card);
+        if (reason) signals.push(reason);
+      }
+    }
     if (team?.flagged)
       signals.push(
         "Team history flags " +

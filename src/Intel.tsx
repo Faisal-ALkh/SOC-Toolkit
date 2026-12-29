@@ -547,6 +547,18 @@ function Source({ card: x, report }: { card: Card; report?: string }) {
           {x.name === "Reverse DNS" && x.status === "No records" && (
             <p>No PTR record returned.</p>
           )}
+          {x.name === "Stop Forum Spam" && (
+            <p>
+              Community reports cover forum and blog activity.{" "}
+              <a
+                href="https://www.stopforumspam.com/license"
+                rel="noreferrer noopener"
+                target="_blank"
+              >
+                Stop Forum Spam license
+              </a>
+            </p>
+          )}
           {x.data && <Facts data={x.data} />}
           {x.link && !credit && !report && (
             <a href={x.link} rel="noreferrer noopener" target="_blank">
@@ -874,8 +886,11 @@ export function Intel({
         )}
         {notice && (
           <small className="ipDisclosure" id={notice}>
-            Use public indicators only. Change or disable lookup sources in{" "}
-            <a href="#settings">Settings</a>.
+            {emailInput && c.forumSpam && eligible(classify(value.trim()))
+              ? "Stop Forum Spam receives a hash of the full address. "
+              : "Use public indicators only. "}
+            Change or disable lookup sources in <a href="#settings">Settings</a>
+            .
           </small>
         )}
         {!row && /^h(?:tt|xx)ps?(?::|\[:\])/i.test(value.trim()) && (
@@ -910,7 +925,7 @@ export function Intel({
             <div className="intelTitle">
               <h2>
                 {row.type === "Email"
-                  ? "Sender domain"
+                  ? "Sender assessment"
                   : "Investigation summary"}
               </h2>
               <span>
@@ -1059,8 +1074,33 @@ function SenderOverview({
     .join(" · ");
   const policy = dns?.data?.["Spoofing protection"];
   const user = local?.data?.Username;
+  const forum = find("Stop Forum Spam"),
+    localList = find("Sefinek");
+  const forumState =
+    forum?.data?.Lookup === "Reported"
+      ? forum.data.Reports +
+        (forum.data.Reports === "1" ? " report" : " reports") +
+        (forum.data["Last seen"]
+          ? " · last seen " + forum.data["Last seen"]
+          : "")
+      : status(forum);
+  const listState = localList?.data?.Freshness
+    ? localList.data.Lookup === "Listed"
+      ? "Historical match"
+      : "Outdated snapshot"
+    : localList?.data?.Lookup === "No match in this snapshot"
+      ? "Not listed"
+      : status(localList);
   const checks = [
-    ["Exact address history", history],
+    ["Stop Forum Spam", forumState],
+    [
+      "Sefinek",
+      listState +
+        (localList?.data?.["Last synced"]
+          ? " · synced " + localList.data["Last synced"].slice(0, 10)
+          : ""),
+    ],
+    ["Team history", history],
     ["Provider", provider || "Not identified"],
     ...["Username", "Username impersonation", "Domain similarity"].map((k) => [
       k,
@@ -1145,6 +1185,21 @@ function SenderOverview({
   ];
   return (
     <>
+      <div
+        className="exactAddress"
+        role="group"
+        aria-label="Exact email address checks"
+      >
+        <strong>Exact address</strong>
+        <div data-hit={forum?.data?.Lookup === "Reported"}>
+          <ProviderLink label="Stop Forum Spam" href={forum?.link} />{" "}
+          <span>{forumState}</span>
+        </div>
+        <div data-hit={localList?.data?.Lookup === "Listed"}>
+          <ProviderLink label="Sefinek" href={localList?.link} />{" "}
+          <span>{listState}</span>
+        </div>
+      </div>
       <div className="intelOverview emailOverview">
         <div className="intelVirus">
           <h3>
@@ -1230,9 +1285,10 @@ function SenderOverview({
           ))}
         </ul>
         <small>
-          DNS describes published policies. MX handles incoming mail. The domain
-          IP may be shared. Provider country describes the service. Certificate
-          history covers recent unexpired records.{" "}
+          These lists cover reported activity. A missing report cannot verify a
+          sender. DNS describes published policies. MX handles incoming mail.
+          The domain IP may be shared. Provider country describes the service.
+          Certificate history covers recent unexpired records.{" "}
           {certs?.link && (
             <a
               href={

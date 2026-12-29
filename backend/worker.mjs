@@ -447,6 +447,81 @@ async function reputation(req, env, headers, fail, n) {
   }
 }
 
+// Only a single digest crosses either network boundary, always in a POST
+// body. The response omits the echoed lookup key and other upstream data.
+async function forumSpam(req, env, headers, fail, n) {
+  if (n !== 32) return fail(400);
+  if (!env.RATE_LIMITER) return fail(503);
+  const result = await bounded(async (signal) => {
+    const digest = await req.text();
+    if (!/^[0-9a-f]{32}$/.test(digest)) return fail(400);
+    const stub = env.RATE_LIMITER.getByName("forum-spam");
+    const check = await stub.reserve("forum-spam", [0]);
+    if (check.status === "limited") return fail(429);
+    if (check.status !== "ok" || signal.aborted) return fail(503);
+    const res = await fetch("https://api.stopforumspam.org/api", {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Accept: "application/json",
+      },
+      body: new URLSearchParams({ emailhash: digest, json: "1" }).toString(),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(5500)]),
+    });
+    if (res.status === 429) {
+      await stub.pause(0, "rate", retryUntil(res.headers.get("retry-after")));
+      return fail(429);
+    }
+    if (res.status !== 200 || !res.body) return fail(502);
+    const reader = res.body.getReader();
+    const bytes = new Uint8Array(8192);
+    let length = 0;
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (value.length + length > bytes.length) {
+        await reader.cancel();
+        return fail(502);
+      }
+      bytes.set(value, length);
+      length += value.length;
+    }
+    const data = JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(
+        bytes.subarray(0, length),
+      ),
+    );
+    const entry = data?.emailhash;
+    if (
+      data?.success !== 1 ||
+      data.error ||
+      typeof entry?.value !== "string" ||
+      entry.value.toLowerCase() !== digest ||
+      !count(entry.frequency) ||
+      entry.appears !== (entry.frequency > 0 ? 1 : 0)
+    )
+      return fail(502);
+    const out = { reported: entry.appears === 1, count: entry.frequency };
+    if (
+      out.reported &&
+      typeof entry.lastseen === "string" &&
+      /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(entry.lastseen)
+    ) {
+      const iso = entry.lastseen.replace(" ", "T") + ".000Z";
+      const stamp = Date.parse(iso);
+      if (
+        stamp > 0 &&
+        stamp <= Date.now() &&
+        new Date(stamp).toISOString() === iso
+      )
+        out.lastSeen = iso.slice(0, 10);
+    }
+    return Response.json(out, { headers });
+  });
+  return result instanceof Response ? result : fail(502);
+}
+
 // ---- Worker entrypoint ----------------------------------------------------
 export default {
   async fetch(req, env) {
@@ -459,7 +534,8 @@ export default {
     const u = new URL(req.url);
     const rep = u.pathname === "/v1/reputation";
     const circl = u.pathname === "/v1/circl";
-    if ((!rep && !circl && u.pathname !== "/v1/ipinfo") || u.search)
+    const forum = u.pathname === "/v1/forum-spam";
+    if ((!rep && !circl && !forum && u.pathname !== "/v1/ipinfo") || u.search)
       return fail(404);
     if (req.headers.get("Origin") !== site) return fail(403);
     headers["Access-Control-Allow-Origin"] = site;
@@ -471,6 +547,7 @@ export default {
       req.headers.has("Content-Encoding")
     )
       return fail(400);
+    if (forum) return forumSpam(req, env, headers, fail, n);
     if (circl) return knownFile(req, headers, fail, n);
     if (rep) return reputation(req, env, headers, fail, n);
 
