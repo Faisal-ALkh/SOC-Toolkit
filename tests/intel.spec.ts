@@ -1365,11 +1365,22 @@ test("Domains and URL hosts distinguish registration, certificate, resolved IPs 
     return r.abort();
   });
   await page.goto("./#intelligence");
+  await expect(page.locator(".heading p")).toContainText("Domain/URL");
+  await expect(field(page)).toHaveAttribute("placeholder", /Domain\/URL/);
   for (const input of [
     "example.org",
     "https://example.org/private?token=fixture",
   ]) {
     await analyze(page, input);
+    await expect(page.locator(".intelTitle span")).toContainText(
+      "Domain/URL ·",
+    );
+    await expect(
+      page.getByText("Domain/URL details", { exact: true }),
+    ).toBeVisible();
+    await expect(page.getByLabel("URL scope", { exact: true })).toHaveCount(
+      input.startsWith("https://") ? 1 : 0,
+    );
     const profile = page.locator(".intelProfile");
     for (const value of [
       "Example Subject",

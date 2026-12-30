@@ -10,6 +10,11 @@ export type Row = {
   host?: string;
   off?: boolean;
 };
+// Group these in the interface while keeping their lookup and query rules distinct.
+export function indicatorCategory(type: string) {
+  return type === "Domain" || type === "URL" ? "Domain/URL" : type;
+}
+
 export function classify(original: string, line = 1): Row {
   if (original.length > 8192)
     return {

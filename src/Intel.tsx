@@ -17,7 +17,7 @@ import {
   Clock,
   CircleCheck,
 } from "lucide-react";
-import { classify, extract, type Row } from "./ioc";
+import { classify, extract, indicatorCategory, type Row } from "./ioc";
 import {
   eligible,
   sensitive,
@@ -685,7 +685,7 @@ export function Intel({
         }
         if (!rows.length)
           return setError(
-            "Enter one IP, domain, URL, file hash or sender email.",
+            "Enter one IP, Domain/URL, file hash or sender email.",
           );
         setChoices(rows);
         return;
@@ -797,7 +797,7 @@ export function Intel({
               setValue(e.target.value);
               setScope("Domain only");
             }}
-            placeholder="Enter an IP, domain, URL, file hash or sender email"
+            placeholder="Enter an IP, Domain/URL, file hash or sender email"
           />
           <div className="row">
             {!raw.startsWith("{") && /h(?:tt|xx)ps?(?::|\[:\])/i.test(raw) && (
@@ -929,7 +929,7 @@ export function Intel({
               <span>
                 {row.type === "Email"
                   ? defang(row.host!)
-                  : row.type + " · " + defang(indicator!)}
+                  : indicatorCategory(row.type) + " · " + defang(indicator!)}
               </span>
             </div>
             <Assessment result={result} heading={heading} />
@@ -965,7 +965,7 @@ export function Intel({
               (!row.type.startsWith("IP") || row.scope !== "Public") &&
               (row.type === "URL" || row.type === "Domain" ? (
                 <details>
-                  <summary>{row.type} details</summary>
+                  <summary>{indicatorCategory(row.type)} details</summary>
                   <Facts data={info} />
                 </details>
               ) : (

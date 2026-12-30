@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useMemo } from "react";
 import { ScanLine, Play, ListFilter, Table2, Clock3 } from "lucide-react";
-import { classify, merge, type Row } from "./ioc";
+import { classify, indicatorCategory, merge, type Row } from "./ioc";
 import { initial, bounds, local } from "./time";
 import { fields, type Config } from "./config";
 import { Input, Toggle, Select, Clip, useJob } from "./ui";
@@ -242,10 +242,11 @@ export function Sweep({
     const hosts: Row[] = [];
     for (const x of rows) {
       total += x.origins.length;
-      counts.set(x.type, (counts.get(x.type) ?? 0) + 1);
+      const label = indicatorCategory(x.type);
+      counts.set(label, (counts.get(label) ?? 0) + 1);
       if (x.issue && x.type !== "Invalid") ambiguous++;
       if (x.scope === "Private") privateIps++;
-      if (x.host && !x.off && (filter === "All" || filter === x.type)) {
+      if (x.host && !x.off && (filter === "All" || filter === label)) {
         const host = classify(x.host);
         if (host.type !== "Invalid" && !seen.has(host.value))
           hosts.push({ ...host, origins: x.origins });
@@ -254,7 +255,9 @@ export function Sweep({
     return { total, counts, extra: merge(hosts), ambiguous, privateIps };
   }, [rows, filter]);
   const filtered =
-    filter === "All" ? rows : rows.filter((x) => x.type === filter);
+    filter === "All"
+      ? rows
+      : rows.filter((x) => indicatorCategory(x.type) === filter);
   const chosen = filtered.filter((x) => x.type !== "Invalid" && !x.off);
   const effectiveTime = {
     ...time,
@@ -319,7 +322,7 @@ export function Sweep({
           placeholder={
             mixed
               ? "Paste logs or key/value pairs…"
-              : "Paste IPs, domains, URLs, emails or hashes, one per line…"
+              : "Paste one indicator per line (IP, Domain/URL, Email or Hash)…"
           }
           defaultValue={seed}
           onPaste={(e) => {
@@ -442,7 +445,8 @@ export function Sweep({
                         </pre>
                       </details>
                       <small>
-                        {x.type} ×{x.origins.length} {x.scope} {x.issue}{" "}
+                        {indicatorCategory(x.type)} ×{x.origins.length}{" "}
+                        {x.scope} {x.issue}{" "}
                         {(x.off || x.type === "Invalid") && " · Excluded"}
                       </small>
                     </div>

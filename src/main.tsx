@@ -37,10 +37,10 @@ const pages = [
     title: "IOC Intelligence",
     icon: SearchCode,
     description:
-      "Check an IP, domain, URL, file hash or sender email and see the evidence behind its verdict.",
-    tags: ["IP", "Domain", "URL", "Hash", "Email"],
+      "Check an IP, Domain/URL, file hash or sender email and see the evidence behind its verdict.",
+    tags: ["IP", "Domain/URL", "Hash", "Email"],
     about: [
-      "Check an IP, domain, URL, file hash or sender email. See why an indicator was flagged, then open Sources to compare reports. Look for related IPs, network owners, certificates, file names and signatures where available.",
+      "Check an IP, Domain/URL, file hash or sender email. See why an indicator was flagged, then open Sources to compare reports. Look for related IPs, network owners, certificates, file names and signatures where available.",
       "For email, compare exact address reports with the domain’s reputation and spoofing protection. Stop Forum Spam receives a hash of the address. The Sefinek list is checked in your browser.",
       "Paste optional headers to review reported SPF, DKIM and DMARC results, reply addresses and routing. Headers and imported team history stay in this tab. A listing alone can’t tell you who sent the message.",
     ],

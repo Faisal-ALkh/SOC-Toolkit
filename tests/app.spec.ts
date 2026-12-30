@@ -33,6 +33,14 @@ test("dashboard, keyboard navigation, type filters, query generation and clipboa
     .poll(() => logo.evaluate((img: HTMLImageElement) => img.naturalWidth))
     .toBeGreaterThan(0);
   await expect(page.locator(".tool h2")).toHaveText(toolNames);
+  const intel = page.locator('.tool[data-tool="intelligence"]');
+  await expect(intel.locator(".tags span")).toHaveText([
+    "IP",
+    "Domain/URL",
+    "Hash",
+    "Email",
+  ]);
+  await expect(intel.locator("p")).toContainText("Domain/URL");
   await expect(page.locator('nav[aria-label="Tools"] a')).toHaveText([
     "Dashboard",
     ...toolNames,
@@ -202,7 +210,7 @@ test.describe("Local date selection", () => {
     await button("Generate queries").click();
     await expect(output.first()).toContainText('"fc00::1"');
     await expect(output.last()).not.toContainText("example.org");
-    await button("Domain").click();
+    await button("Domain/URL").click();
     await button("Generate queries").click();
     await expect(output.last()).toContainText(
       "*host.internal* OR *example.org*",
@@ -364,6 +372,36 @@ test("Each Splunk copy is scoped once, including Copy All and table batches", as
   );
   await button("Copy").nth(1).click();
   await expect(page.locator("html")).toHaveAttribute("data-copied", queries[1]);
+});
+test("Domain/URL selects both formats and preserves their SIEM syntax", async ({
+  page,
+}) => {
+  await page.goto("./#sweep");
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const input = page.getByLabel("Indicators", { exact: true });
+  await expect(input).toHaveAttribute("placeholder", /Domain\/URL/);
+  await input.fill(
+    "example.org\nhttps://example.net/path\n192.0.2.10\nexample.org",
+  );
+  await button("Extract IOCs").click();
+  await expect(button("Domain/URL").locator("span")).toHaveText("2");
+  await expect(button("Domain")).toHaveCount(0);
+  await expect(button("URL")).toHaveCount(0);
+  await button("Domain/URL").click();
+  await expect(page.getByText("2 selected")).toBeVisible();
+  await page.locator(".sweep-review > summary").click();
+  await page.getByText(/Additional hosts from URLs/).click();
+  await expect(page.locator(".sweep-review pre:visible")).toContainText(
+    "example.net",
+  );
+  await button("Generate queries").click();
+  await expect(page.locator("article pre")).toHaveText([
+    'index=* ("example.org" OR "https://example.net/path")',
+    '(*example.org* OR "https://example.net/path")',
+  ]);
+  await button("All").click();
+  await expect(page.getByText("3 selected")).toBeVisible();
 });
 test("Sweep normalizes derived hosts and isolates SIEM errors without partial batches", async ({
   page,
