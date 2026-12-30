@@ -117,15 +117,16 @@ test("mobile layout, light mode, malformed input, decoder to sweep", async ({
   await expect(page.locator("main").getByText(credit)).toBeVisible();
   await expect(page.locator(".aboutTools h2")).toHaveText(toolNames);
   const about = page.locator(".aboutTools");
-  for (const term of [
-    "Stop Forum Spam",
-    "Sefinek",
-    "DKIM",
-    "recipe",
-    "index=*",
-    "Elastic KQL",
-  ])
-    await expect(about).toContainText(term);
+  await expect(about.locator("[data-tool] h2 + p")).toHaveText([
+    /Domain\/URL.*email headers/,
+    /Decode text.*extract indicators/,
+    /Splunk or Elastic.*batches/,
+  ]);
+  for (const id of ["intelligence", "decoder", "sweep"])
+    await expect(about.locator(`[data-tool="${id}"] h2 a`)).toHaveAttribute(
+      "href",
+      "#" + id,
+    );
   await about.getByRole("link", { name: "Choose lookup sources" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
   await page.goto("./#dashboard");

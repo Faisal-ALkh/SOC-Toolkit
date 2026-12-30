@@ -39,11 +39,8 @@ const pages = [
     description:
       "Check an IP, Domain/URL, file hash or sender email and see the evidence behind its verdict.",
     tags: ["IP", "Domain/URL", "Hash", "Email"],
-    about: [
-      "Check an IP, Domain/URL, file hash or sender email. See why an indicator was flagged, then open Sources to compare reports. Look for related IPs, network owners, certificates, file names and signatures where available.",
-      "For email, compare exact address reports with the domain’s reputation and spoofing protection. Stop Forum Spam receives a hash of the address. The Sefinek list is checked in your browser.",
-      "Paste optional headers to review reported SPF, DKIM and DMARC results, reply addresses and routing. Headers and imported team history stay in this tab. A listing alone can’t tell you who sent the message.",
-    ],
+    about:
+      "Check an IP, Domain/URL, file hash or sender email and see why it was flagged. Add email headers to review authentication and routing.",
   },
   {
     id: "decoder",
@@ -52,9 +49,8 @@ const pages = [
     description:
       "Build a recipe to decode text, clean logs and extract indicators in your browser.",
     tags: ["Recipes", "Base64", "Hex"],
-    about: [
-      "Build a recipe to decode Base64, hex or URL text, clean logs and extract indicators. Reorder or pause steps to see how the output changes. Recipes run in your browser. Sending results to IOC Sweep Generator replaces its current input.",
-    ],
+    about:
+      "Decode text, clean up logs and extract indicators in your browser. Send the results to IOC Sweep Generator.",
   },
   {
     id: "sweep",
@@ -63,9 +59,8 @@ const pages = [
     description:
       "Paste indicators or logs to build Splunk and Elastic searches.",
     tags: ["SPL", "KQL"],
-    about: [
-      "Paste indicators or logs, filter by type and split the results into batches. Generate Splunk SPL or Elastic KQL, then copy each query into your SIEM. Set the time there or add a range here. Splunk searches start with index=* and can include a results table with your choice of columns.",
-    ],
+    about:
+      "Turn indicators into Splunk or Elastic queries. Split long lists into batches, set a time range or choose Splunk table columns.",
   },
   {
     id: "settings",
@@ -78,8 +73,7 @@ const pages = [
     id: "about",
     title: "About",
     icon: Info,
-    description:
-      "A browser toolkit for security operations, incident response and threat hunting.",
+    description: "Three tools for investigating security alerts.",
   },
 ];
 function ToolArt({ id }: { id: string }) {
@@ -448,13 +442,10 @@ function App() {
                       <ArrowUpRight aria-hidden />
                     </a>
                   </h2>
-                  {about?.map((paragraph) => (
-                    <p key={paragraph}>{paragraph}</p>
-                  ))}
+                  <p>{about}</p>
                   {id === "intelligence" && (
                     <p>
-                      <a href="#settings">Choose lookup sources</a> or load team
-                      history for this session.
+                      <a href="#settings">Choose lookup sources</a>
                     </p>
                   )}
                 </div>
