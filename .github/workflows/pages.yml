@@ -6,6 +6,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      use_arm:
+        description: Use the alternate Ubuntu ARM64 runner pool for both jobs
+        type: boolean
+        default: true
   schedule:
     - cron: "37 5 * * *"
 
@@ -14,7 +19,7 @@ permissions:
 
 jobs:
   validate:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.use_arm && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
@@ -52,9 +57,10 @@ jobs:
   deploy:
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'Faisal-ALkh/SOC-Toolkit'
     needs: validate
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event_name == 'workflow_dispatch' && inputs.use_arm && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 10
     permissions:
+      contents: read
       pages: write
       id-token: write
     concurrency:
@@ -64,6 +70,18 @@ jobs:
       name: github-pages
       url: ${{ steps.release.outputs.page_url }}
     steps:
+      - name: Check that main still points to this revision
+        id: revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          if [ "$head" = "$GITHUB_SHA" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "A newer commit is on main. Skipping this deployment."
+          fi
       - name: Deploy validated artifact
+        if: steps.revision.outputs.current == 'true'
         id: release
         uses: actions/deploy-pages@v4
