@@ -5,6 +5,64 @@ import { defaults } from "../src/config.ts";
 import { render, table } from "../src/query.ts";
 import { bounds, initial, local } from "../src/time.ts";
 
+test("Splunk accepts one editable index name or pattern, independent of Elastic", () => {
+  const rows = extract("example.org");
+  for (const name of [
+    "*",
+    "_internal",
+    "fw-*",
+    "web_proxy",
+    "proxy-*",
+    "main",
+  ]) {
+    for (const index of [name, "index=" + name, " index = " + name + " "]) {
+      const custom = { ...defaults, index };
+      assert.equal(
+        render("Splunk", rows, custom, null),
+        "index=" + name + ' ("example.org")',
+      );
+      assert.equal(render("Elastic", rows, custom, null), "(*example.org*)");
+    }
+  }
+  for (const index of [
+    "",
+    "index=",
+    "index=index=*",
+    "main OR index=*",
+    "abc\n| head 1",
+    "-bad",
+    "test`macro`",
+    "x$y",
+    "idx,idx2",
+    "x]",
+  ]) {
+    assert.throws(
+      () => render("Splunk", rows, { ...defaults, index }, null),
+      /Splunk index/,
+    );
+  }
+});
+test("A repeated local hour remains unambiguous in readable Splunk and Elastic times", () => {
+  const rows = extract("example.org");
+  const t = bounds({
+    ...initial,
+    zone: "America/New_York",
+    range: "Custom",
+    start: "2026-11-01T01:30:01",
+    end: "2026-11-01T01:30:01",
+    first: "earlier",
+    last: "later",
+  });
+  assert.equal(
+    render("Splunk", rows, defaults, t),
+    'index=* timeformat="%m/%d/%Y:%H:%M:%S %z" starttime="11/01/2026:01:30:01 -0400" endtime="11/01/2026:01:30:01 -0500"\n("example.org")\n| where _time < strptime("11/01/2026:01:30:01 -0500", "%m/%d/%Y:%H:%M:%S %z")',
+  );
+  assert.equal(
+    render("Elastic", rows, defaults, t),
+    '@timestamp >= "2026-11-01T05:30:01Z" AND @timestamp < "2026-11-01T06:30:01Z"\nAND (*example.org*)',
+  );
+});
+
 test("Mixed logs protect URL punctuation, email local parts and colon-delimited host values", () => {
   const rows = extract(
     "12:23:01 dst:hxxps[:]//EXAMPLE[.]org:443/A(1);x,y?q=A%2fB src:[2001:db8::5]:8443 user=O'Neil+Alias@EXAMPLE[.]ORG",

@@ -43,9 +43,24 @@ export function bounds(t: typeof initial, now = Math.floor(Date.now() / 1000)) {
   )
     throw Error("Use whole seconds from 1970 and an end after the start");
   const iso = (s: number) => Temporal.Instant.fromEpochMilliseconds(s * 1000);
+  const clock = (s: number) => {
+    const zoned = iso(s).toZonedDateTimeISO(t.zone);
+    const wall = zoned.toPlainDateTime();
+    const [year, month, day] = wall.toPlainDate().toString().split("-");
+    const time = wall.toPlainTime().toString({ smallestUnit: "second" });
+    const instant = (disambiguation: "earlier" | "later") =>
+      wall.toZonedDateTime(t.zone, { disambiguation }).epochMilliseconds;
+    return {
+      text: month + "/" + day + "/" + year + ":" + time,
+      offset: zoned.offset.replace(":", ""),
+      repeated: instant("earlier") !== instant("later"),
+    };
+  };
   return {
     start,
     end,
+    first: clock(start),
+    last: clock(end),
     from: iso(start).toString(),
     to: iso(end).toString(),
     label: [start, end]

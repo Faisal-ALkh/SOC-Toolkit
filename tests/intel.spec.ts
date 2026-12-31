@@ -315,22 +315,22 @@ test("One Analyze click requests domain evidence in parallel, keeps secrets loca
   await field(page).fill(
     "https://fixture:pass@www.example.org/hidden?token=fixture#fragment",
   );
-  await expect(page.getByRole("combobox", { name: "URL scope" })).toHaveValue(
-    "Domain only",
+  await expect(page.getByRole("combobox", { name: "URL scope" })).toHaveCount(
+    0,
   );
-  await page
-    .getByRole("combobox", { name: "URL scope" })
-    .selectOption("Full public URL");
   expect(calls).toHaveLength(0);
   await button(page, "Analyze").click();
   try {
     await openSources(page);
     await expect(card(page, "Google Public DNS")).toContainText("192.0.2.19");
     await expect(card(page, "Registry RDAP")).toContainText("Loading");
-    await expect.poll(() => calls.length).toBe(7);
-    expect(sent.map((body) => JSON.parse(body))).toEqual([
-      { type: "Domain", value: "www.example.org", vt: true, abuse: false },
-    ]);
+    await expect.poll(() => calls.length).toBe(8);
+    expect(sent.map((body) => JSON.parse(body))).toEqual(
+      expect.arrayContaining([
+        { type: "Domain", value: "example.org", vt: true, abuse: false },
+        { type: "Domain", value: "www.example.org", vt: true, abuse: false },
+      ]),
+    );
     expect(
       calls
         .filter((x) => x.hostname === "dns.google")
@@ -438,7 +438,7 @@ test("No API key fields or prompts, even with old preferences or disabled source
     await page.getByLabel(label, { exact: true }).uncheck();
   await expect(
     page.getByText(
-      /Save preferences|Export settings|Import settings|Field mappings|Splunk index/i,
+      /Save preferences|Export settings|Import settings|Field mappings/i,
     ),
   ).toHaveCount(0);
   await checkStorage(page);
@@ -736,14 +736,17 @@ test("Reputation checks link to source settings, wait for Analyze or Enter and s
   await expect(summary.locator('a[href*="abuseipdb.com"]')).toHaveCount(0);
   await expect(verdict).toHaveText("Unknown");
   expect(calls.map((url) => url.href)).toEqual(
-    Array(4).fill(reputationURL.href),
+    Array(5).fill(reputationURL.href),
   );
-  expect(bodies).toEqual([
-    { type: "IPv4", value: "8.8.8.8", vt: true, abuse: true },
-    { type: "IPv4", value: "1.1.1.1", vt: true, abuse: true },
-    { type: "SHA-256", value: hash, vt: true, abuse: false },
-    { type: "Domain", value: "www.example.org", vt: true, abuse: false },
-  ]);
+  expect(bodies).toEqual(
+    expect.arrayContaining([
+      { type: "IPv4", value: "8.8.8.8", vt: true, abuse: true },
+      { type: "IPv4", value: "1.1.1.1", vt: true, abuse: true },
+      { type: "SHA-256", value: hash, vt: true, abuse: false },
+      { type: "Domain", value: "www.example.org", vt: true, abuse: false },
+      { type: "Domain", value: "example.org", vt: true, abuse: false },
+    ]),
+  );
   await checkStorage(page);
 });
 test("IPinfo falls back to local ranges while blocklist and PTR evidence stay independent", async ({
@@ -990,12 +993,6 @@ test("Full address and domain list results are separate even when one list fails
   await expect(card(page, "TweetFeed · domain")).toContainText(/Source date/i, {
     timeout: 30000,
   });
-  await expect(card(page, "Phishing.Database")).toHaveCount(0);
-  await page
-    .getByLabel("URL scope", { exact: true })
-    .selectOption("Full public URL");
-  await button(page, "Analyze").click();
-  await openSources(page);
   await expect(card(page, "Phishing.Database")).toContainText(
     "Exact URL listed for phishing",
   );
@@ -1014,9 +1011,6 @@ test("Full address and domain list results are separate even when one list fails
     "Phishing.Database",
   );
   await field(page).fill(url.toLowerCase());
-  await page
-    .getByLabel("URL scope", { exact: true })
-    .selectOption("Full public URL");
   await button(page, "Analyze").click();
   await openSources(page);
   await expect(card(page, "Phishing.Database")).toContainText("No match");
@@ -1378,9 +1372,7 @@ test("Domains and URL hosts distinguish registration, certificate, resolved IPs 
     await expect(
       page.getByText("Domain/URL details", { exact: true }),
     ).toBeVisible();
-    await expect(page.getByLabel("URL scope", { exact: true })).toHaveCount(
-      input.startsWith("https://") ? 1 : 0,
-    );
+    await expect(page.getByLabel("URL scope", { exact: true })).toHaveCount(0);
     const profile = page.locator(".intelProfile");
     for (const value of [
       "Example Subject",

@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useMemo } from "react";
 import { ScanLine, Play, ListFilter, Table2, Clock3 } from "lucide-react";
 import { classify, indicatorCategory, merge, type Row } from "./ioc";
 import { initial, bounds, local } from "./time";
+import { splunkIndex } from "./query";
 import { fields, type Config } from "./config";
 import { Input, Toggle, Select, Clip, useJob } from "./ui";
 import "./sweep.css";
@@ -201,6 +202,7 @@ export function Sweep({
     [mixed, setMixed] = useState(false),
     [rows, setRows] = useState<Row[]>([]),
     [filter, setFilter] = useState("All"),
+    [index, setIndex] = useState("index=*"),
     [page, setPage] = useState(0),
     [time, setTime] = useState({
       ...initial,
@@ -223,6 +225,7 @@ export function Sweep({
     c.columns,
     time,
     timed,
+    index,
     rows,
     filter,
   ]);
@@ -266,6 +269,14 @@ export function Sweep({
   };
   const hasDomains = chosen.some((x) => x.type === "Domain");
   const splunk = c.siem !== "Elastic";
+  let indexError = "";
+  if (splunk) {
+    try {
+      splunkIndex(index);
+    } catch (e) {
+      indexError = (e as Error).message;
+    }
+  }
   const pageNo = Math.min(
     page,
     Math.max(0, Math.ceil(filtered.length / pageSize) - 1),
@@ -293,7 +304,7 @@ export function Sweep({
       {
         job: "render",
         rows: chosen,
-        c,
+        c: { ...c, index },
         t: timed ? bounds(effectiveTime) : null,
         platforms: c.siem === "Both" ? ["Splunk", "Elastic"] : [c.siem],
       },
@@ -517,6 +528,22 @@ export function Sweep({
             value={c.siem}
             set={(siem) => patch({ siem })}
           />
+          {splunk && (
+            <label>
+              Splunk index
+              <input
+                type="text"
+                value={index}
+                spellCheck={false}
+                autoComplete="off"
+                autoCapitalize="none"
+                placeholder="index=*"
+                aria-invalid={!!indexError}
+                aria-describedby={indexError ? "sweep-index-error" : undefined}
+                onChange={(e) => setIndex(e.target.value)}
+              />
+            </label>
+          )}
           <label>
             Split into
             <select
@@ -532,6 +559,11 @@ export function Sweep({
             </select>
           </label>
         </div>
+        {indexError && (
+          <p role="alert" id="sweep-index-error">
+            {indexError}
+          </p>
+        )}
         <div className="sweep-toggles">
           <div>
             <Clock3 aria-hidden />
@@ -555,7 +587,11 @@ export function Sweep({
           <button
             className="primary"
             disabled={
-              !chosen.length || !!problem || job.busy || extraction.busy
+              !chosen.length ||
+              !!problem ||
+              !!indexError ||
+              job.busy ||
+              extraction.busy
             }
             onClick={generate}
           >
@@ -593,6 +629,16 @@ export function Sweep({
           {!error && p === "Elastic" && timed && (
             <p>The Kibana time picker can narrow results further.</p>
           )}
+          {!error &&
+            p === "Splunk" &&
+            timed &&
+            (!effectiveTime.moving ||
+              effectiveTime.range === "Start until now") && (
+              <p>
+                Dates use MM/DD/YYYY and your device’s clock ({time.zone}).
+                Check that Splunk uses the same time zone.
+              </p>
+            )}
           {queries.map(({ count, text }, i) => (
             <article key={i}>
               <div className="row">

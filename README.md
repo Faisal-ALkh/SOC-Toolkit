@@ -8,19 +8,21 @@ Investigate indicators, decode text and build SIEM searches in one browser tab. 
 
 Paste an IP address, domain, URL, file hash or sender email and select **Analyze**. Open **Sources** to see the evidence behind the verdict. **Unknown** means there isn’t enough evidence to decide.
 
+For links, compare the URL, hostname, root domain and an embedded redirect destination. Open **Flagged vendors** for the names behind the counts.
+
 For email, the address alone can show reputation reports and the domain’s IPs. Add **Email headers** to review the sending relay and reported SPF, DKIM and DMARC results.
 
 ## CyberChef
 
-Combine common [CyberChef](https://github.com/gchq/CyberChef) operations to decode text, clean logs and extract indicators. Try `ZXhhbXBsZS5vcmc=` with **From Base64** to get `example.org`.
+Collapse **Operations** or **Recipe** to give the editors more space. Combine common [CyberChef](https://github.com/gchq/CyberChef) operations to decode text, clean logs and extract indicators. Try `ZXhhbXBsZS5vcmc=` with **From Base64** to get `example.org`.
 
 ## IOC Sweep Generator
 
-Paste indicators or send them from CyberChef. Choose Splunk, Elastic or both. You can split searches into batches, add a time range and choose Splunk table columns. Copy the queries into your SIEM to run them.
+Paste indicators or send them from CyberChef. Choose Splunk, Elastic or both. Change the Splunk index (default `index=*`) and check that Splunk uses your device’s time zone. You can split searches into batches, add a time range and choose Splunk table columns. Copy the queries into your SIEM to run them.
 
 ## Privacy
 
-Enabled services receive relevant lookup data, including a hash of the sender address for email reputation checks. Email headers stay in your browser. Choose or disable sources in [Settings](https://faisal-alkh.github.io/SOC-Toolkit/#settings).
+VirusTotal may publish queried URLs and domains. Recognized sensitive links are reduced to a public path or hostname, but filtering cannot catch every secret. Keep confidential links out of live lookups. Enabled services receive relevant lookup data, including a hash of the sender address for email reputation checks. Email headers stay in your browser. Choose or disable sources in [Settings](https://faisal-alkh.github.io/SOC-Toolkit/#settings).
 
 ---
 

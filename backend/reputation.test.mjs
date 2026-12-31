@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { reserve, pause } from "./limiter.mjs";
 import { bounded } from "./worker.mjs";
+import { embeddedUrls, isShareableUrl, urlScope } from "./url-policy.mjs";
 const endpoint = "https://soc.example.org/v1/reputation";
 const origin = "https://faisal-alkh.github.io";
 const env = { VT_API_KEY: "vt-fixture", ABUSEIPDB_API_KEY: "abuse-fixture" };
@@ -25,6 +26,7 @@ const expected = {
   suspicious: 1,
   total: 55,
   date: 1700000000,
+  vendors: { malicious: [], suspicious: [] },
 };
 async function fresh(t, responder) {
   const states = {};
@@ -107,7 +109,7 @@ test("Reputation validates the exact input, scope, origin and selected providers
     { vt: 1 },
     { abuse: false, vt: false },
     { extra: "forbidden" },
-    { type: "URL", value: "https://example.com", abuse: false },
+    { type: "URL", value: "https://example.com/?token=private", abuse: false },
   ]) {
     assert.equal((await post({ ...sample, ...changes })).status, 400);
   }
@@ -131,7 +133,7 @@ test("Reputation validates the exact input, scope, origin and selected providers
   }
   assert.equal(f.mock.callCount(), 0);
 });
-test("Authenticated reputation replies are reduced to verified numbers for each provider", async (t) => {
+test("Authenticated reputation replies are reduced to verified fields for each provider", async (t) => {
   const { post, f } = await fresh(t, async (url, opts) => {
     assert.equal(opts.redirect, "error");
     assert.equal(opts.body, undefined);
@@ -172,6 +174,256 @@ test("Authenticated reputation replies are reduced to verified numbers for each 
   const only = await post({ ...sample, vt: false });
   assert.deepEqual(Object.keys(await only.json()), ["abuse"]);
   assert.equal(f.mock.callCount(), 3);
+});
+test("Browser and Worker agree on exact, sanitized, and host-only examples", () => {
+  for (const target of [
+    "https://www.example.com/download/software.exe",
+    "https://example.com/login?page=2",
+    "https://example.com/redirect?url=https://fake-login.example.net/signin",
+    "https://example.com/redirect?next=https%3A%2F%2Fportal.example.org%2Fsignin",
+  ]) {
+    assert.deepEqual(urlScope(target), { kind: "Full URL", target });
+    assert.equal(isShareableUrl(target), true);
+  }
+  for (const [link, target] of [
+    [
+      "https://account.example.com/password/reset?token=ABC123XYZ",
+      "https://account.example.com/password/reset",
+    ],
+    [
+      "https://portal.example.com/invoice/view?email=employee@example.org",
+      "https://portal.example.com/invoice/view",
+    ],
+    [
+      "https://example.org/docs?arbitrary=https%3A%2F%2Fexample.com%2Freset%3Ftoken%3Ddemovalue",
+      "https://example.org/docs",
+    ],
+    ["https://example.org/docs#private", "https://example.org/docs"],
+  ]) {
+    assert.deepEqual(urlScope(link), { kind: "Sanitized URL", target });
+    assert.equal(isShareableUrl(link), false);
+    assert.equal(isShareableUrl(target), true);
+  }
+  for (const value of [
+    "https://dash.cloudflare.com/" +
+      "abcdef01".repeat(4) +
+      "/workers/services/view/demo/production/settings",
+    "https://alice:password@example.org/docs",
+    "https://example.org/id/abc",
+    "https://example.org/s/secret",
+    "https://example.org/magic/xyz",
+    "https://example.org/c/ABC123",
+    "https://example.org/login/code",
+    "https://example.org/access/abc",
+    "https://example.org/A89b",
+    "https://example.org/path/%2e./docs?token=test",
+    "https://example.org/../docs",
+    "https://example.org/%2e%2e/docs",
+    "https://example.org/%252e%252e/docs",
+    "https://example.org/a%2fb",
+    "https://example.org/?token=test",
+    "https://tenant-12.example.org/docs",
+  ]) {
+    assert.deepEqual(urlScope(value), { kind: "Host only" }, value);
+    assert.equal(isShareableUrl(value), false, value);
+  }
+});
+test("Nested and encoded redirects cannot carry private values through an allowed parameter", () => {
+  for (const value of [
+    "https://example.org/id/abcd",
+    "https://example.org/%2e%2e/docs",
+    "https://example.org/docs?token=hidden",
+    "https://example.org/signin#access_token=hidden",
+    "https://alice:pw@example.org/",
+    "https://example.org/go?next=https://example.net/s/secret",
+    "https://internal.example.org/docs",
+    "http://127.0.0.1/",
+  ]) {
+    const raw = "https://example.com/go?next=" + encodeURIComponent(value);
+    const u = new URL(raw);
+    assert.deepEqual(embeddedUrls(u), [value]);
+    assert.equal(isShareableUrl(raw), false, raw);
+    assert.deepEqual(urlScope(raw), {
+      kind: "Sanitized URL",
+      target: "https://example.com/go",
+    });
+    assert.notEqual(urlScope(value).kind, "Full URL", value);
+    const twice =
+      "https://example.com/go?next=" +
+      encodeURIComponent(encodeURIComponent(value));
+    assert.deepEqual(embeddedUrls(new URL(twice)), [value]);
+    assert.equal(isShareableUrl(twice), false);
+  }
+  for (const query of [
+    "page=2%26token%3Dsecret",
+    "page=2&Page=123",
+    "redirect=http://a.example.org/&token=secret",
+    "auth=https://example.org/",
+  ]) {
+    const url = "https://example.com/go?" + query;
+    assert.equal(isShareableUrl(url), false);
+    assert.equal(urlScope(url).target, "https://example.com/go");
+  }
+});
+test("Blocked and sensitive URLs never leave the Worker or consume a provider request", async (t) => {
+  const { post, f } = await fresh(t, () => new Response(null, { status: 404 }));
+  const check = (value, abuse = false) =>
+    post({ type: "URL", value, vt: true, abuse });
+  for (const value of [
+    "file:///local.txt",
+    "https://localhost/admin",
+    "https://a.corp/",
+    "https://[::1]/",
+    "https://192.168.10.1/",
+    "https://10.0.0.1.example.org/",
+    "https://intranet.example.org/",
+    "https://user:password@example.org/",
+    "https://portal.example.org/invoice/view?email=employee@example.org",
+    "https://account.example.org/password/reset?token=ABC123XYZ",
+    "https://dash.cloudflare.com/" +
+      "abcd0123".repeat(4) +
+      "/workers/services/view/demo/production/settings",
+    "https://example.org/redirect?url=https%3A%2F%2Fprivate.example.org%2Freset%3Ftoken%3Ddemo",
+    "https://example.org/#access_token=private",
+    "https://example.org/" + "x".repeat(4097),
+  ])
+    assert.equal((await check(value)).status, 400, value);
+  assert.equal((await check("https://example.org/", true)).status, 400);
+  assert.equal(f.mock.callCount(), 0);
+  assert.deepEqual(await (await check("https://example.org/login")).json(), {
+    vt: { status: "unknown" },
+  });
+  assert.equal(f.mock.callCount(), 1);
+});
+test("Public and sanitized URLs use only the VT URL-report GET with UTF-8 unpadded base64url", async (t) => {
+  const id = "a".repeat(64);
+  let current;
+  const { post, f } = await fresh(t, async (url, opts) => {
+    assert.equal(
+      url,
+      "https://www.virustotal.com/api/v3/urls/" +
+        Buffer.from(current, "utf8").toString("base64url"),
+    );
+    assert.equal(opts.method ?? "GET", "GET");
+    assert.equal(opts.body, undefined);
+    assert.equal(opts.redirect, "error");
+    assert.equal(opts.headers["x-apikey"], env.VT_API_KEY);
+    const data = report("url", id);
+    data.attributes.url = current;
+    data.attributes.last_final_url = "https://private.example.org/";
+    data.attributes.last_analysis_results = {
+      URLQuery: {
+        category: "suspicious",
+        result: "spam",
+        engine_name: "URLQuery",
+      },
+      Example: {
+        category: "malicious",
+        result: "suspicious",
+        engine_name: "Example",
+      },
+      Vendor2: { category: "malicious", engine_name: "Another" },
+    };
+    return Response.json({ data });
+  });
+  for (const value of [
+    "https://www.example.com/download/software.exe",
+    "https://portal.example.com/invoice/view",
+    "https://account.example.com/password/reset",
+    "https://example.com/redirect?url=https://fake-login.example.net/signin",
+  ]) {
+    current = value;
+    const r = await post({ type: "URL", value, vt: true, abuse: false });
+    assert.equal(r.status, 200, value);
+    assert.deepEqual(await r.json(), {
+      vt: {
+        ...expected,
+        id,
+        vendors: {
+          malicious: ["Another", "Example"],
+          suspicious: ["URLQuery"],
+        },
+      },
+    });
+  }
+  assert.equal(f.mock.callCount(), 4);
+});
+test("URL reports require a matching URL, report type and valid identifier", async (t) => {
+  const value = "https://example.org/docs";
+  const data = report("url", "b".repeat(64));
+  const { post } = await fresh(t, async () => Response.json({ data }));
+  const query = async () =>
+    (await post({ type: "URL", value, vt: true, abuse: false })).json();
+  const failure = { vt: { status: "unavailable" } };
+  assert.deepEqual(await query(), failure);
+  data.attributes.url = value.toLowerCase() + "/other";
+  assert.deepEqual(await query(), failure);
+  data.attributes.url = value;
+  data.type = "domain";
+  assert.deepEqual(await query(), failure);
+  data.type = "url";
+  data.id = "invalid";
+  assert.deepEqual(await query(), failure);
+});
+test("URL reports accept public IPv4, IPv6 and long canonical public paths without truncating the lookup", async (t) => {
+  const { post, f } = await fresh(t, async (url) => {
+    const data = report("url", "c".repeat(64));
+    data.attributes.url = Buffer.from(
+      url.split("/").at(-1),
+      "base64url",
+    ).toString("utf8");
+    return Response.json({ data });
+  });
+  for (const value of [
+    "https://8.8.8.8/login",
+    "https://[2001:4860:4860::8888]/help",
+    "https://example.org/" + "docs/".repeat(80) + "guide?page=2",
+  ]) {
+    const r = await post({ type: "URL", value, vt: true, abuse: false });
+    assert.deepEqual(await r.json(), {
+      vt: { ...expected, id: "c".repeat(64) },
+    });
+  }
+  assert.equal(f.mock.callCount(), 3);
+});
+test("Vendor lists across host and hash reports are deduplicated, filtered and grouped by normalized categories", async (t) => {
+  let data;
+  const { post } = await fresh(t, async () => Response.json({ data }));
+  for (const [type, value, objectType] of [
+    ["IPv4", "8.8.8.8", "ip_address"],
+    ["IPv6", "2001:4860:4860::8888", "ip_address"],
+    ["Domain", "example.org", "domain"],
+    ["SHA-256", "f".repeat(64), "file"],
+  ]) {
+    data = report(objectType, value);
+    data.attributes.last_analysis_results = {
+      alpha: {
+        category: "malicious",
+        engine_name: "Alpha AV",
+        result: env.VT_API_KEY,
+      },
+      duplicate: { category: "malicious", engine_name: "  ALPHA AV " },
+      hidden: { category: "malicious", engine_name: env.VT_API_KEY },
+      injected: { category: "malicious", engine_name: "<script>" },
+      control: { category: "malicious", engine_name: "Hidden\u202e" },
+      url: { category: "malicious", engine_name: "https://example.org/" },
+      negative: { category: "undetected", engine_name: "Unflagged" },
+      fallback: { category: "malicious" },
+      extra: { category: "malicious", engine_name: "Outside reported count" },
+      beta: { category: "suspicious", engine_name: "Beta.ai", result: "spam" },
+      empty: null,
+    };
+    const r = await post({ type, value, vt: true, abuse: false });
+    assert.deepEqual(await r.json(), {
+      vt: {
+        ...expected,
+        vendors: {
+          malicious: ["Alpha AV", "fallback"],
+          suspicious: ["Beta.ai"],
+        },
+      },
+    });
+  }
 });
 test("File lookups match MD5, SHA-1 or SHA-256 and domain lookups match the name", async (t) => {
   const { post, f } = await fresh(t, async (url) => {

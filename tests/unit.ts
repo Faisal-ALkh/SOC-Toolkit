@@ -28,7 +28,7 @@ const tableLine = "| table _time src_ip dest_ip action host";
 test("Riyadh custom interval renders exact SPL and Discover KQL acceptance examples", () => {
   assert.equal(
     render("Splunk", sample, withTable, riyadh),
-    'index=* earliest=1797282000 latest=1797541200\n("192.0.2.10" OR "example.org")\n' +
+    'index=* earliest=12/15/2026:00:00:00 latest=12/18/2026:00:00:00\n("192.0.2.10" OR "example.org")\n' +
       tableLine,
   );
   assert.equal(
@@ -87,7 +87,7 @@ test("Unrestricted, relative and start-until-now ranges use platform-specific sy
   assert.equal(from?.end, 1797541200);
   assert.match(
     render("Splunk", sample, defaults, from),
-    /^index=\* earliest=1797282000 latest=now/,
+    /^index=\* earliest=12\/15\/2026:00:00:00 latest=now/,
   );
   assert.match(render("Elastic", sample, defaults, from), /@timestamp < "now"/);
 });
@@ -109,7 +109,10 @@ for (const n of [0, 1, 3, 10, 100, 1000, 10000])
       const selected = unique.filter((x) => !x.off);
       assert.equal(selected.length, n);
       if (n) assert.equal(selected[0].origins.length, 2);
-      const t = bounds({ ...initial, range: "24h", moving: false }, 1797541200);
+      const t = bounds(
+        { ...initial, zone: "UTC", range: "24h", moving: false },
+        1797541200,
+      );
       for (let k = 1; k <= 10; k++) {
         const groups = split(selected, k);
         assert.equal(groups.length, Math.min(n, k));
@@ -124,7 +127,9 @@ for (const n of [0, 1, 3, 10, 100, 1000, 10000])
           const spl = render("Splunk", group, c, t),
             kql = render("Elastic", group, c, t);
           assert.ok(
-            spl.startsWith("index=* earliest=1797454800 latest=1797541200\n("),
+            spl.startsWith(
+              "index=* earliest=12/16/2026:21:00:00 latest=12/17/2026:21:00:00\n(",
+            ),
           );
           assert.equal(spl.match(/index=\*/g)?.length, 1);
           assert.ok(spl.endsWith("\n" + tableLine));
@@ -318,7 +323,7 @@ test("External eligibility rejects private, special, internal, and internal emai
     "foo.internal.example.org",
     "user@host.internal",
   ]) {
-    const cards = plan(classify(input), defaults, true);
+    const cards = plan(classify(input), defaults);
     assert.equal(
       cards.some((x) => x.link || x.get),
       false,
@@ -425,11 +430,12 @@ test("Only eligible domains leave the client, concurrent DNS failure leaves RDAP
     "https://username:password@www.example.org/private?token=fixture#fragment";
   assert.equal(sensitive(input), true);
   assert.ok(defang(input).startsWith("hxxps://"));
-  const cards = plan(
-    classify(input),
-    { ...defaults, domainLists: false, vtLive: false },
-    true,
-  );
+  const cards = plan(classify(input), {
+    ...defaults,
+    domainLists: false,
+    urlLists: false,
+    vtLive: false,
+  });
   assert.equal(urls.length, 0);
   const results = await Promise.all(
     cards.filter((x) => x.get).map((x) => lookup(x, new AbortController())),
@@ -488,7 +494,7 @@ test("Only legacy provider opt-outs survive a reload", () => {
     ...defaults,
     dns: false,
     certs: false,
-    forumSpam:false,
+    forumSpam: false,
     ipinfo: false,
     ipinfoLive: false,
     vtLive: false,
@@ -606,7 +612,7 @@ test("Provider planning blocks embedded private addresses, internal hosts, filen
     "secret-value.example.com",
     "https://[::1]:8443/",
   ]) {
-    const cards = plan(classify(raw), defaults, true);
+    const cards = plan(classify(raw), defaults);
     assert.ok(
       cards.every((x) => !x.link && !x.get),
       raw,

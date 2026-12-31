@@ -1,3 +1,5 @@
+import { analyzeUrl, type LookupTarget } from "./urlAnalysis";
+import { publicHost, urlScope } from "../backend/url-policy.mjs";
 import { geoInfo, reverseName, feedUrl, feedResult } from "./ipEvidence";
 import { snapshotUrl, snapshotResult } from "./reputation";
 import { ipinfoLookup, liveIpinfo } from "./ipinfo";
@@ -19,6 +21,7 @@ export type Card = {
   status: string;
   link?: string;
   time?: string;
+  target?: LookupTarget;
   data?: Evidence;
 };
 export type Plan = Card & { get?: (signal: AbortSignal) => Promise<Evidence> };
@@ -33,15 +36,7 @@ export function defang(v: string) {
   return v.replace(/^http/, "hxxp").replaceAll(".", "[.]");
 }
 export function sensitive(v: string) {
-  const u = new URL(v);
-  return !!(
-    u.username ||
-    u.password ||
-    /[#?@%]|(?:pass|token|auth|session|secret|key|login|bearer|reset|invite|oauth|sig=)|[a-z\d_-]{20}/i.test(
-      v,
-    ) ||
-    /[:=;]/.test(u.pathname)
-  );
+  return urlScope(v).kind !== "Full URL";
 }
 export function inspect(row: Row) {
   const data: Evidence = { Type: row.type };
@@ -54,6 +49,13 @@ export function inspect(row: Row) {
     if (d.publicSuffix) data.Suffix = d.publicSuffix;
     if (row.host) {
       const u = new URL(row.value);
+      const { scope, warnings } = analyzeUrl(row);
+      data["URL scope"] = scope.kind;
+      if (warnings.length) data["URL observations"] = warnings.join("\n");
+      if (scope.kind !== "Full URL") {
+        data["Path and parameters"] = "Hidden · review Original value locally";
+        return data;
+      }
       Object.assign(data, {
         Scheme: u.protocol,
         Hostname: u.hostname,
@@ -326,6 +328,10 @@ async function circlEvidence(row: Row, signal: AbortSignal): Promise<Evidence> {
 }
 function metadata(d: Record<string, unknown>, type: string): Evidence {
   if (type.startsWith("IP")) return ipAssociations(d);
+  if (type === "URL")
+    return typeof d.id === "string" && /^[a-f0-9]{64}$/.test(d.id)
+      ? { "Report ID": d.id }
+      : {};
   const value = metadataText;
   const list = (x: unknown) =>
     Array.isArray(x)
@@ -435,9 +441,64 @@ function liveEvidence(
     "Suspicious engines": suspicious + " / " + total,
     ...metadata(d, type),
   };
+  if (d.vendors && typeof d.vendors === "object") {
+    for (const key of ["malicious", "suspicious"] as const) {
+      const values = (d.vendors as Record<string, unknown>)[key];
+      if (!Array.isArray(values)) continue;
+      const names = values
+        .slice(0, Math.min(256, key === "malicious" ? malicious : suspicious))
+        .filter(
+          (v): v is string =>
+            typeof v === "string" &&
+            v.length <= 100 &&
+            !/[\p{Cc}\p{Cf}<>]/u.test(v),
+        );
+      if (names.length)
+        data[key + " vendors"] = [...new Set(names)].sort().join("\n");
+    }
+  }
   const date = d.date == null ? 0 : count("date", 253402300799);
   if (date) data["Last analysis"] = new Date(date * 1000).toISOString();
   return data;
+}
+// Scope this short-lived cache to one mounted tool. Never store private inputs,
+// provider failures or previously unknown URLs. Clear on reset or source changes.
+export type UrlCache = Map<string, { expires: number; data: Evidence }>;
+function urlReports(row: Row, cache?: UrlCache): Plan[] {
+  const { targets } = analyzeUrl(row);
+  // For a URL with an IP authority, liveChecks shares one VT + AbuseIPDB request.
+  return targets
+    .filter((t) => !(t.value === row.host && t.type.startsWith("IP")))
+    .map((target) => {
+      const { label, type, value } = target;
+      const main = value === row.host;
+      return {
+        name: main ? "VirusTotal · live" : "VirusTotal · " + label,
+        target,
+        status: "Loading",
+        link:
+          type === "URL"
+            ? undefined
+            : vt + (type === "Domain" ? "domain/" : "ip-address/") + value,
+        get: async (signal) => {
+          const cached = cache?.get(value);
+          if (cached && cached.expires > Date.now())
+            return { ...cached.data, "Match scope": label };
+          const result = await workerRequest(
+            "reputation",
+            JSON.stringify({ type, value, vt: true, abuse: false }),
+            signal,
+          );
+          signal.throwIfAborted();
+          const data = liveEvidence(result, "vt", label, type);
+          if (cache && data["Malicious engines"]) {
+            if (cache.size >= 50) cache.delete(cache.keys().next().value!);
+            cache.set(value, { expires: Date.now() + 120000, data });
+          }
+          return data;
+        },
+      };
+    });
 }
 function liveChecks(host: Row, c: Config, url: boolean): Plan[] {
   const { type, value } = host;
@@ -568,6 +629,7 @@ export function eligible(row: Row) {
     host.issue === "Possible filename"
   )
     return false;
+  if (row.type === "URL" && !publicHost(host.value)) return false;
   if (row.type === "URL" && sensitive(row.value) && host.type !== "Domain")
     return false;
   if (host.type.startsWith("IP")) return true;
@@ -592,7 +654,7 @@ export function eligible(row: Row) {
       )
   );
 }
-export function plan(row: Row, c: Config, full = false) {
+export function plan(row: Row, c: Config, cache?: UrlCache) {
   const plans: Plan[] = [];
   if (row.type === "Invalid") return plans;
   const email = row.type === "Email";
@@ -636,22 +698,18 @@ export function plan(row: Row, c: Config, full = false) {
     report("Local inspection", undefined, "Ineligible address or name");
     return plans;
   }
-  if (row.type === "URL" && full) {
-    if (sensitive(row.value))
-      report("Full URL", undefined, "Sensitive URL · hostname checks only");
-    else {
-      if (!c.urlLists)
-        report("Full URL", undefined, "Full URL lists disabled in Settings");
-      if (c.urlLists) {
-        check(
-          "Phishing.Database",
-          "https://github.com/Phishing-Database/Phishing.Database",
-          (signal) => observation("phishing", row.value, signal),
-        );
-        tweet("url", row.value);
-      }
-      report("VirusTotal · URL", vt + "home/search", "Manual URL search only");
+  if (row.type === "URL") {
+    if (c.urlLists) {
+      check(
+        "Phishing.Database",
+        "https://github.com/Phishing-Database/Phishing.Database",
+        (signal) => observation("phishing", row.value, signal),
+      );
+      tweet("url", row.value);
     }
+    if (c.vtLive) plans.push(...urlReports(row, cache));
+    else if (!sensitive(row.value))
+      report("VirusTotal · URL", vt + "home/search", "Manual URL search only");
   }
   if (host.type.startsWith("IP")) {
     report("VirusTotal", vt + "ip-address/" + v);
@@ -878,13 +936,22 @@ export function plan(row: Row, c: Config, full = false) {
       );
     }
   }
-  return plans.concat(liveChecks(host, c, row.type === "URL"));
+  if (row.type === "URL" && host.type === "Domain") return plans;
+  const hostPlans = liveChecks(host, c, row.type === "URL");
+  if (row.type === "URL") {
+    const primary = hostPlans.find((p) => p.name === "VirusTotal · live");
+    if (primary) {
+      primary.target = { label: "IP", type: host.type, value: host.value };
+      primary.link = vt + "ip-address/" + v;
+    }
+  }
+  return plans.concat(hostPlans);
 }
 export async function lookup(
   p: Plan,
   controller: AbortController,
 ): Promise<Card> {
-  const { name, link } = p;
+  const { name, link, target } = p;
   const timeout = AbortSignal.timeout(
     [
       "DB-IP Lite",
@@ -905,8 +972,10 @@ export async function lookup(
     const data = await p.get!(AbortSignal.any([controller.signal, timeout]));
     return {
       name,
-      link:
-        data.address && name === "Host IP · AbuseIPDB"
+      target,
+      link: data["Report ID"]
+        ? vt + "url/" + data["Report ID"]
+        : data.address && name === "Host IP · AbuseIPDB"
           ? "https://www.abuseipdb.com/check/" + data.address
           : data.address && name === "Host network · IPinfo"
             ? "https://ipinfo.io/" + data.address
@@ -922,6 +991,7 @@ export async function lookup(
     const msg = (e as Error).message;
     return {
       name,
+      target,
       link,
       time: new Date().toISOString(),
       status:
@@ -969,19 +1039,33 @@ export function summary(row: Row, cards: Card[]) {
     (row.type === "Email"
       ? row.host
       : row.type === "URL"
-        ? defang(row.value)
+        ? sensitive(row.value)
+          ? defang(row.host!)
+          : defang(row.value)
         : row.value) +
       " · " +
       row.type +
       (row.scope ? " · " + row.scope : ""),
   ];
-  if (row.type === "URL" && !supplied.length)
+  if (row.type === "URL" && !supplied.length && eligible(row)) {
+    const { scope, warnings } = analyzeUrl(row);
     lines.push(
-      cards.some((x) => x.name === "Phishing.Database")
-        ? "Full URL results and host results are separate."
-        : cards.find((x) => x.name === "Full URL")?.status ||
-            "No full URL check requested.",
+      cards.some((c) => c.target)
+        ? "VirusTotal scope · " + scope.kind
+        : "VirusTotal disabled",
+      ...warnings,
     );
+    const local = cards.filter(
+      (c) => c.name === "Phishing.Database" || c.name === "TweetFeed · URL",
+    );
+    if (local.length)
+      lines.push(
+        "Local URL lists completed · " +
+          local.filter((c) => c.data?.["List check"]).length +
+          " / " +
+          local.length,
+      );
+  }
   const results = cards.filter((x) => x.data && Object.keys(x.data).length);
   const fields = [
     "MX",
@@ -1066,13 +1150,16 @@ export function summary(row: Row, cards: Card[]) {
       continue;
     }
     const facts = Object.entries(card.data!).filter(
-      ([key]) =>
-        fields.includes(key) ||
-        (key !== "Attribution" && supplied.includes(card)),
+      ([key, value]) =>
+        !(key === "Suspicious engines" && !parseInt(value)) &&
+        !key.endsWith(" vendors") &&
+        (fields.includes(key) ||
+          (key !== "Attribution" && supplied.includes(card))),
     );
     if (facts.length)
       lines.push(
         card.name +
+          (card.target ? " · " + defang(card.target.value) : "") +
           " — " +
           facts.map(([k, v]) => k + " " + String(v).slice(0, 120)).join(" · "),
       );

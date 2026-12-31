@@ -1,3 +1,5 @@
+import { isShareableUrl } from "./url-policy.mjs";
+
 const site = "https://faisal-alkh.github.io";
 const blocked =
   /^(?:10|127|169\.254|172\.(?:1[6-9]|2\d|3[01])|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])|192\.(?:168|0\.[02]|88\.99|175\.48|31\.196|52\.193)|198\.(?:1[89]|51\.100)|203\.0\.113)\./;
@@ -116,8 +118,25 @@ const unknown = { status: "unknown" };
 const unauthorized = { status: "unauthorized" };
 const count = (n) => Number.isSafeInteger(n) && n >= 0;
 
+const maxUrl = 4096;
 function route(type, v) {
-  if (typeof v !== "string" || !v || v.length > 253) return;
+  if (typeof v !== "string" || !v) return;
+  if (type === "URL") {
+    if (v.length > maxUrl || !isShareableUrl(v)) return;
+    const u = new URL(v);
+    if (
+      !/^https?:$/.test(u.protocol) ||
+      u.username ||
+      u.password ||
+      u.hash ||
+      u.href !== v
+    )
+      return;
+    const host = u.hostname.replace(/^\[|\]$/g, "");
+    if (address(host) || route("Domain", host) === "domains") return "urls";
+    return;
+  }
+  if (v.length > 253) return;
   if (type === "IPv4" || type === "IPv6")
     return address(v) && v.includes(":") === (type === "IPv6")
       ? "ip_addresses"
@@ -156,7 +175,44 @@ function route(type, v) {
     return "files";
 }
 
-// ---- VT response processing (extracted from the old query()) -------------
+// The VT category, not the vendor's description, determines its group.
+// Forward names only, never raw signatures or the upstream result objects.
+function vendorNames(entries, stats, env) {
+  const groups = { malicious: [], suspicious: [] };
+  if (!entries || typeof entries !== "object" || Array.isArray(entries))
+    return groups;
+  const seen = new Set();
+  let budget = 8192;
+  for (const [name, row] of Object.entries(entries).slice(0, 512)) {
+    const category = row?.category;
+    if (category !== "malicious" && category !== "suspicious") continue;
+    const raw = row.engine_name ?? name;
+    if (
+      typeof raw !== "string" ||
+      raw.length > 100 ||
+      /[\p{Cc}\p{Cf}<>@/:\\=]|bearer\s/iu.test(raw) ||
+      sensitive(raw, env)
+    )
+      continue;
+    const label = raw.trim();
+    const identity = label.toLowerCase();
+    const cost = new TextEncoder().encode(label).length + 4;
+    if (
+      !label ||
+      seen.has(identity) ||
+      groups[category].length >= stats[category] ||
+      cost > budget
+    )
+      continue;
+    groups[category].push(label);
+    budget -= cost;
+    seen.add(identity);
+  }
+  for (const list of Object.values(groups))
+    list.sort((a, b) => a.localeCompare(b));
+  return groups;
+}
+
 function processVt(json, path, value, env) {
   const d = json.data;
   const a = d.attributes;
@@ -169,6 +225,16 @@ function processVt(json, path, value, env) {
       (field === "sha256" ? d.id : a[field]) !== value
     )
       return unavailable;
+  } else if (path === "urls") {
+    if (
+      d.type !== "url" ||
+      typeof d.id !== "string" ||
+      !/^[a-f0-9]{64}$/.test(d.id) ||
+      sensitive(d.id, env) ||
+      typeof a.url !== "string" ||
+      new URL(a.url).href !== value
+    )
+      return unavailable;
   } else if (path === "ip_addresses") {
     if (d.type !== "ip_address" || address(d.id) !== address(value))
       return unavailable;
@@ -176,6 +242,7 @@ function processVt(json, path, value, env) {
 
   const stats = a.last_analysis_stats || {};
   const result = { status: "incomplete" };
+  if (path === "urls") result.id = d.id;
   const { malicious, suspicious, harmless = 0, undetected = 0 } = stats;
   const now = Date.now();
   if (
@@ -195,6 +262,7 @@ function processVt(json, path, value, env) {
         suspicious,
         total,
         date,
+        vendors: vendorNames(a.last_analysis_results, stats, env),
       });
     }
   }
@@ -372,8 +440,17 @@ async function query(env, provider, path, value, signal) {
   if (check.status === "limited") return limited;
   if (check.status !== "ok" || !slots.includes(check.slot)) return unavailable;
   const key = keys[check.slot];
+  // Only the VirusTotal report endpoint receives the identifier. Never
+  // navigate to the submitted URL, follow a redirect or request a rescan.
+  const id =
+    path === "urls"
+      ? btoa(String.fromCharCode(...new TextEncoder().encode(value)))
+          .replaceAll("+", "-")
+          .replaceAll("/", "_")
+          .replace(/=+$/, "")
+      : value;
   const url = vt
-    ? "https://www.virustotal.com/api/v3/" + path + "/" + value
+    ? "https://www.virustotal.com/api/v3/" + path + "/" + id
     : "https://api.abuseipdb.com/api/v2/check?ipAddress=" +
       encodeURIComponent(value) +
       "&maxAgeInDays=90";
@@ -431,7 +508,12 @@ async function reputation(req, env, headers, fail, n) {
     )
       return fail(400);
     const path = route(type, value);
-    if (!path || (abuse && path !== "ip_addresses")) return fail(400);
+    if (
+      !path ||
+      (abuse && path !== "ip_addresses") ||
+      (path !== "urls" && n > 340)
+    )
+      return fail(400);
 
     const [v, a] = await Promise.all([
       vt
@@ -543,7 +625,7 @@ export default {
     if (req.headers.get("Content-Type") !== "text/plain") return fail(415);
     const n = Number(req.headers.get("Content-Length"));
     if (
-      !(n >= 3 && n <= (rep ? 340 : circl ? 100 : 39)) ||
+      !(n >= 3 && n <= (rep ? maxUrl + 100 : circl ? 100 : 39)) ||
       req.headers.has("Content-Encoding")
     )
       return fail(400);

@@ -191,7 +191,7 @@ test.describe("Local date selection", () => {
     await button("Generate queries").click();
     const output = page.locator("article pre");
     await expect(output.first()).toContainText(
-      "index=* earliest=1797282000 latest=1797541200",
+      "index=* earliest=12/15/2026:00:00:00 latest=12/18/2026:00:00:00",
     );
     await expect(output.first()).toContainText(
       "| table _time dest_ip action host",
@@ -202,7 +202,7 @@ test.describe("Local date selection", () => {
     await expect(input("End")).toHaveCount(0);
     await expect(output).toHaveCount(0);
     await button("Generate queries").click();
-    await expect(output.first()).toContainText(/earliest=\d+ latest=now/);
+    await expect(output.first()).toContainText("earliest=12/15/2020:00:00:00 latest=now");
     await expect(output.last()).toContainText('@timestamp < "now"');
     await input("Indicators").fill("fc00::1 host.internal example.org");
     await expect(output).toHaveCount(0);
@@ -273,7 +273,7 @@ test("Opt-in time, session-only settings, legacy defaults ignored", async ({
     "Local checks",
   );
   await expect(
-    page.getByText(
+    page.locator("main > section").getByText(
       /Preferences|Mappings|Timestamp field|Time zone|Splunk index|Max IOCs/i,
     ),
   ).toHaveCount(0);
@@ -317,13 +317,16 @@ test("Opt-in time, session-only settings, legacy defaults ignored", async ({
   );
   expect(a).toBe(b);
   expect(c).toBe(d);
-  const [, start, end] = a.match(/^index=\* earliest=(\d+) latest=(\d+)$/)!;
-  expect(+end - +start).toBe(3600);
-  const iso = (n: string) =>
-    new Date(+n * 1000).toISOString().replace(".000Z", "Z");
-  expect(c).toBe(
-    '@timestamp >= "' + iso(start) + '" AND @timestamp < "' + iso(end) + '"',
-  );
+  const [, start, end] = c.match(/^@timestamp >= "([^"]+)" AND @timestamp < "([^"]+)"$/)!;
+  expect(Date.parse(end) - Date.parse(start)).toBe(3600000);
+  const [from, to] = await page.evaluate((dates) =>
+    dates.map((s) => {
+      const date = new Date(s);
+      const pad = (n: number) => String(n).padStart(2, "0");
+      return [pad(date.getMonth() + 1), pad(date.getDate()), date.getFullYear()].join("/") +
+        ":" + [date.getHours(), date.getMinutes(), date.getSeconds()].map(pad).join(":");
+    }), [start, end]);
+  expect(a).toBe("index=* earliest=" + from + " latest=" + to);
   await page.getByLabel("Indicators", { exact: true }).fill("example.org");
   await page.getByRole("button", { name: "Extract IOCs" }).click();
   await timed.uncheck();
@@ -354,6 +357,8 @@ test("Each Splunk copy is scoped once, including Copy All and table batches", as
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
   await field("SIEM").selectOption("Splunk");
+  await expect(field("Splunk index")).toHaveValue("index=*");
+  await field("Splunk index").fill("index=web_*");
   await field("Indicators").fill(
     "10.1.2.3 example.org 2001:db8::1 8ed4b4ed952526d89899e723f3488de4",
   );
@@ -362,8 +367,8 @@ test("Each Splunk copy is scoped once, including Copy All and table batches", as
   await field("Include results table").check();
   await button("Generate queries").click();
   const queries = [
-    'index=* ("10.1.2.3" OR "example.org")',
-    'index=* ("2001:db8::1" OR "8ed4b4ed952526d89899e723f3488de4")',
+    'index=web_* ("10.1.2.3" OR "example.org")',
+    'index=web_* ("2001:db8::1" OR "8ed4b4ed952526d89899e723f3488de4")',
   ].map((q) => q + "\n| table _time src_ip dest_ip action host");
   await expect(page.locator("article pre")).toHaveText(queries);
   await button("Copy All").click();
@@ -373,6 +378,22 @@ test("Each Splunk copy is scoped once, including Copy All and table batches", as
   );
   await button("Copy").nth(1).click();
   await expect(page.locator("html")).toHaveAttribute("data-copied", queries[1]);
+  await field("Splunk index").fill("main | head 1");
+  await expect(page.locator("article pre")).toHaveCount(0);
+  await expect(button("Generate queries")).toBeDisabled();
+  await expect(page.getByRole("alert")).toContainText("Enter one Splunk index");
+  await field("SIEM").selectOption("Elastic");
+  await expect(field("Splunk index")).toHaveCount(0);
+  await button("Generate queries").click();
+  await expect(page.locator("article pre")).toHaveCount(2);
+  await expect(page.locator("article pre").first()).not.toContainText("index=");
+  await field("SIEM").selectOption("Both");
+  await field("Splunk index").fill("main");
+  await button("Generate queries").click();
+  await expect(page.locator("article pre").first()).toContainText("index=main (");
+  await expect(page.locator("article pre").last()).not.toContainText("index=");
+  await button("Reset").click();
+  await expect(field("Splunk index")).toHaveValue("index=*");
 });
 test("Domain/URL selects both formats and preserves their SIEM syntax", async ({
   page,

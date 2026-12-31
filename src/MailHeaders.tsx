@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { HeaderAnalysis } from "./headers";
 import { classify } from "./ioc";
 import { eligible, plan, lookup, type Card } from "./providers";
+import { EngineResults } from "./VirusResults";
 import type { Config } from "./config";
 
 function Relay({ ip, c }: { ip: string; c: Config }) {
@@ -41,23 +42,24 @@ function Relay({ ip, c }: { ip: string; c: Config }) {
       ) : !results.length ? (
         <small role="status">Checking…</small>
       ) : (
-        results.map(({ name, data, status }) => (
-          <span key={name}>
-            {name.replace(" · live", "")}{" "}
-            <b>
-              {data?.["Malicious engines"]
-                ? data["Malicious engines"] +
-                  " malicious · " +
-                  data["Suspicious engines"] +
-                  " suspicious"
-                : data?.["Abuse confidence"]
+        results.map(({ name, data, status }) =>
+          data?.["Malicious engines"] ? (
+            <div key={name}>
+              VirusTotal <EngineResults data={data} />
+            </div>
+          ) : (
+            <span key={name}>
+              {name.replace(" · live", "")}{" "}
+              <b>
+                {data?.["Abuse confidence"]
                   ? data["Abuse confidence"] + " abuse confidence"
                   : [data?.["as name"], data?.country]
                       .filter(Boolean)
                       .join(" · ") || status}
-            </b>
-          </span>
-        ))
+              </b>
+            </span>
+          ),
+        )
       )}
     </div>
   );

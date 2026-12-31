@@ -91,7 +91,7 @@ test("Public IP plans work without keys, protect sensitive inputs and limit disc
     "https://a1b2c3d4e5f6g7h8i9j0.example.com",
     "https://[::1]/x",
   ]) {
-    const cards = plan(classify(s), defaults, true);
+    const cards = plan(classify(s), defaults);
     assert.ok(!cards.some((c) => c.get || c.link), s);
   }
   assert.deepEqual(
@@ -117,7 +117,7 @@ test("Public IP plans work without keys, protect sensitive inputs and limit disc
   );
 });
 const reports = (input: string, vtLive = true, abuseLive = true) =>
-  plan(classify(input), { ...defaults, vtLive, abuseLive }, true).filter(
+  plan(classify(input), { ...defaults, vtLive, abuseLive }).filter(
     (p) => p.name.endsWith(" · live") && p.get,
   );
 const retrieve = async (input: string, vt = true, abuse = true) => {

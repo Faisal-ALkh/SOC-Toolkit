@@ -3,13 +3,19 @@
   --bar: 48px;
 }
 .chefGrid {
+  --ops-width: clamp(202px, 22cqw, 310px);
+  --recipe-width: clamp(226px, 26cqw, 375px);
+  --rail: 44px;
   display: grid;
-  grid-template-columns: minmax(190px, 0.89fr) minmax(225px, 1.07fr) minmax(
-      320px,
-      2fr
-    );
+  grid-template-columns: var(--ops-width) var(--recipe-width) minmax(0, 1fr);
   gap: 12px;
   margin-bottom: 12px;
+}
+.chefGrid[data-ops="false"] {
+  --ops-width: var(--rail);
+}
+.chefGrid[data-recipe="false"] {
+  --recipe-width: var(--rail);
 }
 .chef section {
   padding: 14px;
@@ -123,7 +129,51 @@
 .chefRecipe {
   display: flex;
   flex-direction: column;
-  max-height: max(564px, calc(100dvh - 252px));
+}
+.chef .chefPaneToggle:not(.primary) {
+  min-width: 32px;
+  padding: 5px;
+}
+.chefGrid section:has(.chefPaneToggle[aria-expanded="false"]) {
+  padding: 0;
+  max-height: none;
+}
+.chefBar:has(.chefPaneToggle[aria-expanded="false"]) {
+  flex: 1;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  align-items: stretch;
+}
+.chefBar:has(.chefPaneToggle[aria-expanded="false"]) > :not(.chefPaneToggle) {
+  display: none;
+}
+.chef button.chefPaneToggle[aria-expanded="false"] {
+  flex: 1;
+  flex-direction: column;
+  justify-content: flex-start;
+  padding: 14px 0;
+  gap: 12px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--text);
+  font-size: 14px;
+}
+.chefPaneToggle span {
+  writing-mode: vertical-rl;
+}
+.chefPaneToggle small {
+  border-radius: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  padding: 2px 6px;
+  background: var(--well);
+}
+.chefPalette .chefPaneToggle svg {
+  color: var(--purple);
+}
+.chefRecipe .chefPaneToggle svg {
+  color: var(--blue);
 }
 .chefSteps {
   flex: 1;
@@ -225,11 +275,12 @@
 .chefOutput > pre,
 .chefPlaceholder {
   flex: auto;
-  height: clamp(128px, calc((100dvh - 510px) / 2), 390px);
+  height: max(128px, calc((100dvh - 510px) / 2));
   margin: 0;
   min-height: 115px;
 }
 .chefOutput > pre {
+  max-height: none;
   min-height: 132px;
 }
 .chefPlaceholder {
@@ -244,6 +295,11 @@
 }
 .chefEditors .chefTools {
   margin-top: 10px;
+}
+.chefInput .chefTools .primary {
+  margin-left: auto;
+  min-height: 32px;
+  padding: 5px 12px;
 }
 .chefEditors small[role] {
   margin-top: 6px;
@@ -286,9 +342,38 @@
 .chef dialog section {
   min-height: 100%;
 }
+@container (min-width:791px) {
+  /* Let the editors size the row while long operation and step lists scroll. */
+  .chefPalette,
+  .chefRecipe {
+    contain: size;
+  }
+  .chefEditors {
+    min-height: max(564px, calc(100dvh - 248px));
+  }
+}
 @container (max-width:790px) {
   .chefGrid {
     grid-template-columns: 1fr 1.15fr;
+  }
+  .chefGrid[data-ops="false"][data-recipe="false"] {
+    grid-template-columns: 1.1fr 0.9fr;
+  }
+  .chefGrid[data-ops="false"][data-recipe="true"],
+  .chefGrid[data-ops="true"][data-recipe="false"] {
+    grid-template-columns: 1fr;
+  }
+  .chef button.chefPaneToggle[aria-expanded="false"] {
+    flex-direction: row;
+    justify-content: center;
+    padding: 8px 4px;
+    gap: 6px;
+  }
+  .chefPaneToggle span {
+    writing-mode: horizontal-tb;
+  }
+  .chefPaneToggle svg {
+    rotate: 90deg;
   }
   .chefEditors {
     grid-column: 1/-1;
@@ -338,5 +423,13 @@
   }
   .chefSearch svg {
     top: 14px;
+  }
+}
+@container (max-width:310px) {
+  .chef button.chefPaneToggle[aria-expanded="false"] {
+    font-size: 13px;
+  }
+  .chefBar select {
+    max-width: 98px;
   }
 }

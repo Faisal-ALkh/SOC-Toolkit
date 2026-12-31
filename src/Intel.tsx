@@ -31,7 +31,10 @@ import {
   type Evidence,
   type Card,
 } from "./providers";
-import { Code, Select } from "./ui";
+import { Code } from "./ui";
+import { EngineResults, UrlResults } from "./VirusResults";
+import { analyzeUrl } from "./urlAnalysis";
+import type { UrlCache } from "./providers";
 import { sources, type Config, type Source } from "./config";
 import { verdict, listed, reputationFeeds } from "./verdict";
 import "./intel.css";
@@ -307,12 +310,13 @@ function Overview({
     ? undefined
     : (get("VirusTotal · live") || get("VirusTotal · supplied report"))?.data;
   const live = cards
-    .filter((x) => x.name.endsWith(" · live"))
+    .filter((x) => x.name.endsWith(" · live") && !x.target)
     .map((card) => ({
       ...card,
       name: card.name.split(" · ")[0],
     }));
   const standalone = [...reports].filter(([name]) => {
+    if (name === "VirusTotal" && cards.some((x) => x.target)) return false;
     if (name === "IPinfo") return !ipNetwork && !ipLocation;
     if (name === "VirusTotal search")
       return !live.some((x) => x.name === "VirusTotal");
@@ -353,14 +357,7 @@ function Overview({
               </span>
             </>
           ) : (
-            <>
-              <strong>{data["Malicious engines"]} malicious</strong>
-              <span>
-                {data["Suspicious engines"]} suspicious
-                {data["Last analysis"] &&
-                  " · " + data["Last analysis"].slice(0, 10)}
-              </span>
-            </>
+            <EngineResults data={data} />
           )}
           {name === "VirusTotal" && reports.has("VirusTotal search") && (
             <ProviderLink
@@ -593,13 +590,20 @@ export function Intel({
   const [headers, setHeaders] = useState<HeaderAnalysis>();
   const extras = useRef<HTMLDetailsElement>(null);
   const [value, setValue] = useState(""),
-    [scope, setScope] = useState("Domain only"),
     [row, setRow] = useState<Row>(),
     [cards, setCards] = useState<Card[]>([]),
     [choices, setChoices] = useState<Row[]>([]),
     [error, setError] = useState("");
   const [attached, setAttached] = useState<ReturnType<typeof parseReport>>();
   const raw = value.trim();
+  const preview = /^h(?:tt|xx)ps?(?::|\[:\])/i.test(raw)
+    ? classify(raw)
+    : undefined;
+  const scopeHint =
+    preview?.type === "URL" && eligible(preview) && c.vtLive
+      ? analyzeUrl(preview)
+      : undefined;
+  const cache = useRef<UrlCache>(new Map());
   const sender = raw.includes("@") ? classify(raw) : undefined;
   const emailInput = sender?.type === "Email";
   const ref = useRef<AbortController | null>(null);
@@ -608,6 +612,7 @@ export function Intel({
     .filter((key) => c[key])
     .join(",");
   useLayoutEffect(() => {
+    cache.current.clear();
     if (ref.current) clear();
     return () => ref.current?.abort();
   }, [enabled, team]);
@@ -704,8 +709,15 @@ export function Intel({
     const ctrl = new AbortController();
     ref.current = ctrl;
     setRow(x);
-    const plans = plan(x, c, scope === "Full public URL");
-    setCards(plans.map(({ name, status, link }) => ({ name, status, link })));
+    const plans = plan(x, c, cache.current);
+    setCards(
+      plans.map(({ name, status, link, target }) => ({
+        name,
+        status,
+        link,
+        target,
+      })),
+    );
     plans.forEach((p, i) => {
       if (p.get)
         lookup(p, ctrl).then((result) => {
@@ -758,7 +770,7 @@ export function Intel({
   const circl = cards.find((x) => x.name === "CIRCL hashlookup");
   const checks: Card[] = [];
   for (const card of cards) {
-    if (card === circl) continue;
+    if (card === circl || card.target) continue;
     const label = attached
       ? card.name.split(" · ")[0]
       : reportLabels[card.name];
@@ -795,22 +807,10 @@ export function Intel({
               setGateway("");
               if (extras.current) extras.current.open = false;
               setValue(e.target.value);
-              setScope("Domain only");
             }}
             placeholder="Enter an IP, Domain/URL, file hash or sender email"
           />
           <div className="row">
-            {!raw.startsWith("{") && /h(?:tt|xx)ps?(?::|\[:\])/i.test(raw) && (
-              <Select
-                label="URL scope"
-                value={scope}
-                set={(x) => {
-                  clear();
-                  setScope(x);
-                }}
-                list={["Domain only", "Full public URL"]}
-              />
-            )}
             <button
               className="primary"
               aria-describedby={notice}
@@ -823,6 +823,7 @@ export function Intel({
             <button
               onClick={() => {
                 clear();
+                cache.current.clear();
                 reset();
               }}
             >
@@ -887,16 +888,19 @@ export function Intel({
               c.forumSpam &&
               eligible(sender) &&
               "Stop Forum Spam receives a hash of the full address. "}
+            {scopeHint &&
+              (scopeHint.scope.kind === "Full URL"
+                ? "VirusTotal may publish the full URL and related lookups. "
+                : scopeHint.scope.kind === "Sanitized URL"
+                  ? "VirusTotal may publish the sanitized URL and related lookups. "
+                  : "Only public hostnames and eligible destinations go to VirusTotal. ")}
+            {!scopeHint &&
+              c.vtLive &&
+              choices.some((x) => x.type === "URL") &&
+              "VirusTotal may publish public URLs and related lookups. "}
             Change or disable lookup sources in <a href="#settings">Settings</a>
             .
           </small>
-        )}
-        {!row && /^h(?:tt|xx)ps?(?::|\[:\])/i.test(raw) && (
-          <p>
-            {scope === "Domain only"
-              ? "Select Full public URL to check the exact address against phishing lists."
-              : "Full URL matching runs in your browser. Sensitive URLs use hostname checks only."}
-          </p>
         )}
         {error && <p role="alert">{error}</p>}
         {!!choices.length && (
@@ -939,6 +943,7 @@ export function Intel({
                 Team history · {teamSummary(team, row.value)}
               </p>
             )}
+            {cards.some((x) => x.target) && <UrlResults cards={cards} />}
             {row.type === "Email" ? (
               eligible(row) && (
                 <SenderOverview
@@ -1054,7 +1059,11 @@ function SenderOverview({
     .join("\n");
   const ratio = vt?.data?.["Malicious engines"];
   const rep = ratio
-    ? ratio + " malicious · " + vt?.data?.["Suspicious engines"] + " suspicious"
+    ? ratio +
+      " malicious" +
+      (parseInt(vt?.data?.["Suspicious engines"] || "0") > 0
+        ? " · " + vt?.data?.["Suspicious engines"] + " suspicious"
+        : "")
     : vt?.data?.["Engine results"] || status(vt);
   const score = abuse?.data?.["Abuse confidence"];
   const network = [
@@ -1203,18 +1212,14 @@ function SenderOverview({
           <h3>
             <ProviderLink label="VirusTotal" href={reports.get("VirusTotal")} />
           </h3>
-          <strong>
-            {ratio
-              ? ratio + " malicious"
-              : status(vt) === "Not reported"
-                ? rep
-                : status(vt)}
-          </strong>
-          <span>
-            {ratio
-              ? vt?.data?.["Suspicious engines"] + " suspicious"
-              : "Domain reputation"}
-          </span>
+          {ratio && vt?.data ? (
+            <EngineResults data={vt.data} />
+          ) : (
+            <>
+              <strong>{rep}</strong>
+              <span>Domain reputation</span>
+            </>
+          )}
         </div>
         <div className="intelNetwork">
           <h3>

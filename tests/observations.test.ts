@@ -41,23 +41,22 @@ test("Full URLs preserve path case, ports, query ordering and scheme, independen
   assert.equal(feedKey("domain", "ExAmPle.Org."), host);
   assert.equal(feedKey("domain", url), undefined);
 });
-test("Query planner only checks full eligible URLs on request and separates hash coverage", () => {
-  const names = (s: string, full = false) =>
-    plan(classify(s), defaults, full)
+test("Query planner automatically checks exact eligible URLs locally and separates hash coverage", () => {
+  const names = (s: string) =>
+    plan(classify(s), defaults)
       .filter((x) => x.get)
       .map((x) => x.name);
-  assert.ok(!names(url).includes("Phishing.Database"));
-  assert.ok(names(url, true).includes("Phishing.Database"));
-  assert.ok(names(url, true).includes("HaGeZi TIF Mini"));
+  assert.ok(names(url).includes("Phishing.Database"));
+  assert.ok(names(url).includes("HaGeZi TIF Mini"));
   for (const s of [
-    url + "#secret",
     url + "?token=secret",
+    url + "#secret",
     "https://a:b@example.org/p",
   ]) {
-    assert.ok(!names(s, true).includes("Phishing.Database"));
-    assert.ok(!names(s, true).includes("TweetFeed · URL"));
+    assert.ok(names(s).includes("Phishing.Database"));
+    assert.ok(names(s).includes("TweetFeed · URL"));
   }
-  assert.deepEqual(names("http://127.0.0.1/a", true), []);
+  assert.deepEqual(names("http://127.0.0.1/a"), []);
   for (const n of [32, 64])
     assert.deepEqual(names("ab12".repeat(n / 4)), [
       "ESET Research",
@@ -65,7 +64,11 @@ test("Query planner only checks full eligible URLs on request and separates hash
       "CIRCL hashlookup",
       "VirusTotal · live",
     ]);
-  assert.deepEqual(names("ab12".repeat(10)), ["ESET Research", "CIRCL hashlookup", "VirusTotal · live"]);
+  assert.deepEqual(names("ab12".repeat(10)), [
+    "ESET Research",
+    "CIRCL hashlookup",
+    "VirusTotal · live",
+  ]);
   assert.deepEqual(names("ab12".repeat(32)), []);
 });
 test("Reject mismatched, incomplete, malformed and duplicate snapshot records", () => {

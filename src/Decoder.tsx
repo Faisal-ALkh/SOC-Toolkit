@@ -9,6 +9,8 @@ import {
   Plus,
   ArrowUp,
   ArrowDown,
+  ChevronsLeft,
+  ChevronsRight,
   GripVertical,
   ListOrdered,
   Layers,
@@ -34,10 +36,46 @@ const views = [
   "Readable strings",
   "Compare",
 ];
+function PaneToggle({
+  name,
+  count,
+  open,
+  toggle,
+}: {
+  name: "Operations" | "Recipe";
+  count: number;
+  open: boolean;
+  toggle: () => void;
+}) {
+  const label = (open ? "Collapse " : "Expand ") + name;
+  return (
+    <button
+      type="button"
+      className="chefPaneToggle"
+      title={label}
+      aria-label={label}
+      aria-expanded={open}
+      aria-controls={
+        name === "Operations" ? "chef-search chef-ops" : "chef-steps"
+      }
+      onClick={toggle}
+    >
+      {open ? <ChevronsLeft /> : <ChevronsRight />}
+      {!open && (
+        <>
+          <span>{name}</span>
+          <small>{count}</small>
+        </>
+      )}
+    </button>
+  );
+}
 export function Decoder({ send, reset }: Props) {
   const [input, setInput] = useState(""),
     [recipe, setRecipe] = useState<Item[]>([]),
     [search, setSearch] = useState(""),
+    [showOps, setShowOps] = useState(true),
+    [showRecipe, setShowRecipe] = useState(true),
     [auto, setAuto] = useState(true),
     [result, setResult] = useState<Result>(),
     [preferredView, setView] = useState("Cleaned"),
@@ -183,18 +221,34 @@ export function Decoder({ send, reset }: Props) {
       ),
     }))
     .filter((g) => g.ops.length);
+  const operationCount = Object.values(groups).flat().length;
+  const bakeControls = (
+    <>
+      <button className="primary" disabled={!input || job.busy} onClick={run}>
+        <Play />
+        Bake
+      </button>
+      <Toggle label="Auto Bake" value={auto} set={setAuto} />
+    </>
+  );
   return (
     <div className="chef">
-      <div className="chefGrid">
+      <div className="chefGrid" data-ops={showOps} data-recipe={showRecipe}>
         <section className="chefPalette">
           <div className="chefBar">
             <h2>
               <Layers />
               Operations
             </h2>
-            <small>{Object.values(groups).flat().length}</small>
+            <small>{operationCount}</small>
+            <PaneToggle
+              name="Operations"
+              count={operationCount}
+              open={showOps}
+              toggle={() => setShowOps(!showOps)}
+            />
           </div>
-          <div className="chefSearch">
+          <div className="chefSearch" id="chef-search" hidden={!showOps}>
             <Search />
             <input
               type="search"
@@ -207,7 +261,7 @@ export function Decoder({ send, reset }: Props) {
               }}
             />
           </div>
-          <div className="chefOps">
+          <div className="chefOps" id="chef-ops" hidden={!showOps}>
             {matches.map(({ name, ops }) => (
               <div key={name}>
                 <h3>{name}</h3>
@@ -248,8 +302,14 @@ export function Decoder({ send, reset }: Props) {
             >
               <Trash2 />
             </button>
+            <PaneToggle
+              name="Recipe"
+              count={recipe.length}
+              open={showRecipe}
+              toggle={() => setShowRecipe(!showRecipe)}
+            />
           </div>
-          <div className="chefSteps">
+          <div className="chefSteps" id="chef-steps" hidden={!showRecipe}>
             {recipe.map(
               ({ op, charset = "Auto", depth = 1, disabled, id }, i) => {
                 const encode = groups.Encode.includes(op);
@@ -344,17 +404,7 @@ export function Decoder({ send, reset }: Props) {
               </small>
             )}
           </div>
-          <div className="chefBake">
-            <button
-              className="primary"
-              disabled={!input || job.busy}
-              onClick={run}
-            >
-              <Play />
-              Bake
-            </button>
-            <Toggle label="Auto Bake" value={auto} set={setAuto} />
-          </div>
+          {showRecipe && <div className="chefBake">{bakeControls}</div>}
         </section>
         <div className="chefEditors">
           <section className="chefInput">
@@ -400,6 +450,7 @@ export function Decoder({ send, reset }: Props) {
                 <ArrowLeftRight />
                 Swap
               </button>
+              {!showRecipe && bakeControls}
             </div>
           </section>
           <section className="chefOutput">

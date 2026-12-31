@@ -1,3 +1,4 @@
+import { analyzeUrl } from "./urlAnalysis";
 import type { Row } from "./ioc";
 import type { Card } from "./providers";
 import type { HeaderAnalysis } from "./headers";
@@ -147,24 +148,55 @@ export function verdict(
     };
 
   const feeds = cards.filter((x) => reputationFeeds.includes(x.name));
-  const live = cards.filter((x) => x.name.endsWith(" · live"));
+  const live = cards.filter((x) => x.name.endsWith(" · live") || x.target);
   const liveReasons = reputationReasons(
-    live.find((x) => x.name === "VirusTotal · live"),
+    live.find((x) => x.name === "VirusTotal · live" && !x.target),
     live.find((x) => x.name === "AbuseIPDB · live"),
     row.type === "URL",
   );
   const notes: string[] = [];
+  let directThreat = "";
   if (row.type === "URL") {
-    const skipped = cards.find((x) => x.name === "Full URL");
-    if (skipped?.status.startsWith("Sensitive"))
-      notes.push("Sensitive URL · host only");
-    else if (skipped) notes.push("Full URL lists disabled");
-    else if (
-      !feeds.some(
-        (x) => x.name === "Phishing.Database" || x.name === "TweetFeed · URL",
+    const { scope, warnings } = analyzeUrl(row);
+    const reports = cards.filter((x) => x.target);
+    const exact = reports.find((x) => x.target!.label === "Full URL");
+    if (reports.length) {
+      if (scope.kind === "Sanitized URL")
+        notes.push("Parameters removed · exact URL kept local");
+      else if (scope.kind === "Host only")
+        notes.push("Private path kept local");
+      if (
+        exact &&
+        !exact.data?.["Malicious engines"] &&
+        exact.status !== "Loading"
       )
-    )
-      notes.push("Host only · path unchecked");
+        notes.push("Exact URL unverified online");
+    } else if (!feeds.some((x) => x.name === "Phishing.Database"))
+      notes.push("Host only · path unchecked online");
+    else notes.push("VirusTotal URL checks off");
+    notes.push(...warnings);
+    // A different path or related host can raise concern, but cannot
+    // establish a malicious verdict for the original URL.
+    for (const card of reports) {
+      const mal = parseInt(card.data?.["Malicious engines"] || "0");
+      const sus = parseInt(card.data?.["Suspicious engines"] || "0");
+      if (!mal && !sus) continue;
+      const label = card.target!.label.toLowerCase();
+      const reason =
+        "VirusTotal · " +
+        (mal || sus) +
+        " " +
+        ((mal || sus) === 1 ? "vendor" : "vendors") +
+        " flagged the " +
+        label +
+        " as " +
+        (mal ? "malicious" : "suspicious") +
+        ".";
+      if (mal >= 3 && (label === "full url" || label === "redirect url"))
+        directThreat = reason;
+      liveReasons.push(reason);
+    }
+    if (reports.length && liveReasons.length > 1) liveReasons.splice(1);
   }
   const hits = feeds.filter(listed);
   if (row.type === "Email") {
@@ -298,7 +330,7 @@ export function verdict(
   if (old.length) notes.push(countLists(old.length) + " historical");
   if (missing) notes.push(countLists(missing) + " unavailable");
   if (pending) notes.push(countLists(pending) + " pending");
-  for (const card of live.filter((x) => !x.data))
+  for (const card of live.filter((x) => !x.data && !x.target))
     notes.push(card.name.split(" · ")[0] + " " + card.status.toLowerCase());
 
   const direct = hits.find(
@@ -308,6 +340,12 @@ export function verdict(
         (["MD5", "SHA-1", "SHA-256"].includes(row.type) &&
           x.name === "ESET Research")),
   );
+  if (directThreat)
+    return {
+      label: "Malicious",
+      reason: directThreat,
+      note: notes.join(" · "),
+    };
   if (hits.length) {
     const primary = direct || hits.find((x) => !x.data?.Freshness) || hits[0];
     const reason =

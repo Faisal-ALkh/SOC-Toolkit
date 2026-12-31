@@ -1,3 +1,4 @@
+import { EngineResults } from "./VirusResults";
 import { useState } from "react";
 import { classify, type Row } from "./ioc";
 import {
@@ -14,6 +15,7 @@ type Detail = {
   kind: "VirusTotal" | "AbuseIPDB" | "IPinfo";
   fields: Facts;
   counts?: Facts;
+  flagged?: Facts;
   malicious?: number;
   total?: number;
   score?: number;
@@ -386,7 +388,7 @@ export function parseReport(source: string): {
     "Malicious engines":
       malicious != null && total ? malicious + " / " + total : undefined,
     "Suspicious engines":
-      suspicious != null && total ? suspicious + " / " + total : undefined,
+      suspicious && total ? suspicious + " / " + total : undefined,
   });
   const votes = object(a.total_votes);
   if (kind === "ip_address") {
@@ -403,7 +405,22 @@ export function parseReport(source: string): {
   }
   const details: Detail = {
     kind: "VirusTotal",
-    counts: facts(stats),
+    counts: facts(
+      Object.fromEntries(
+        Object.entries(stats).filter(
+          ([key, value]) => key !== "suspicious" || value !== 0,
+        ),
+      ),
+    ),
+    flagged: Object.fromEntries(
+      ["malicious", "suspicious"].map((key) => [
+        key + " vendors",
+        vendors
+          .filter(([, v]) => text(object(v).category).toLowerCase() === key)
+          .map(([name, v]) => text(object(v).engine_name) || name)
+          .join("\n"),
+      ]),
+    ),
     total,
     malicious,
     fields: facts({
@@ -583,11 +600,12 @@ export function ReportDetails({ details }: { details: unknown }) {
                     }
                   />
                 </svg>
-                <strong>
+                <strong className={d.malicious ? "vtBad" : ""}>
                   {d.malicious} malicious / {d.total} total engine results
                 </strong>
               </div>
             )}
+          {d.flagged && <EngineResults data={d.flagged} />}
           {d.counts && <Facts fields={d.counts} />}
           <p>Zero detections do not establish safety.</p>
         </>
