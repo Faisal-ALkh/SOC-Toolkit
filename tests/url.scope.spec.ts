@@ -46,6 +46,24 @@ const scenarios = [
     label: "subdomain",
   },
   {
+    name: "short reset token stays in the browser",
+    value: "https://example.org/reset-password/qasecret",
+    targets: ["example.org"],
+    label: "Domain",
+  },
+  {
+    name: "common redirect aliases trigger separate public reports",
+    value: "https://example.org/go?returnUrl=https://www.example.com/docs",
+    targets: [
+      "https://example.org/go?returnUrl=https://www.example.com/docs",
+      "example.org",
+      "https://www.example.com/docs",
+      "www.example.com",
+      "example.com",
+    ],
+    label: "Redirect URL",
+  },
+  {
     name: "external redirect analyzed independently",
     value: redirect,
     targets: [
@@ -250,7 +268,7 @@ for (const scenario of scenarios)
         profile.getByText(text, { exact: false }).first(),
       ).toBeVisible();
     const privateData = new RegExp(
-      "DummyRecipient|DummyResetMarker|DummyNestedMarker|DummyWorker|" +
+      "DummyRecipient|DummyResetMarker|DummyNestedMarker|DummyWorker|qasecret|" +
         account,
       "i",
     );

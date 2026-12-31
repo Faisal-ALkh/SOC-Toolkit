@@ -52,16 +52,16 @@ export function inspect(row: Row) {
       const { scope, warnings } = analyzeUrl(row);
       data["URL scope"] = scope.kind;
       if (warnings.length) data["URL observations"] = warnings.join("\n");
+      data.Scheme = u.protocol;
+      data.Hostname = u.hostname;
+      data.Port =
+        row.value.match(/^https?:\/\/[^/?#]*:(\d+)(?:[/?#]|$)/i)?.[1] ||
+        "Default";
       if (scope.kind !== "Full URL") {
         data["Path and parameters"] = "Hidden · review Original value locally";
         return data;
       }
       Object.assign(data, {
-        Scheme: u.protocol,
-        Hostname: u.hostname,
-        Port:
-          row.value.match(/^https?:\/\/[^/?#]*:(\d+)(?:[/?#]|$)/i)?.[1] ||
-          "Default",
         Path: u.pathname,
         Extension: u.pathname.match(/\.([^.\/]+)$/)?.[1] || "None",
         Parameters: JSON.stringify([...u.searchParams]),

@@ -181,7 +181,7 @@ export function verdict(
       const mal = parseInt(card.data?.["Malicious engines"] || "0");
       const sus = parseInt(card.data?.["Suspicious engines"] || "0");
       if (!mal && !sus) continue;
-      const label = card.target!.label.toLowerCase();
+      const label = card.target!.label.toLowerCase().replace(/url$/, "URL");
       const reason =
         "VirusTotal · " +
         (mal || sus) +
@@ -192,7 +192,7 @@ export function verdict(
         " as " +
         (mal ? "malicious" : "suspicious") +
         ".";
-      if (mal >= 3 && (label === "full url" || label === "redirect url"))
+      if (mal >= 3 && (label === "full URL" || label === "redirect URL"))
         directThreat = reason;
       liveReasons.push(reason);
     }

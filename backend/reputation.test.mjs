@@ -228,6 +228,37 @@ test("Browser and Worker agree on exact, sanitized, and host-only examples", () 
     assert.equal(isShareableUrl(value), false, value);
   }
 });
+test("Short reset codes and private dashboards keep their entire path local", () => {
+  for (const path of [
+    "example.com/reset-password/abcd",
+    "example.org/password_reset/lisa?lang=en",
+    "dash.example.com/acme/workers/services/view/demo/production/settings",
+    "console.example.org/acme",
+  ]) {
+    const value = "https://" + path;
+    assert.equal(isShareableUrl(value), false);
+    assert.equal(urlScope(value).kind, "Host only");
+  }
+});
+test("Redirect aliases extract the destination while protecting nested secrets", () => {
+  for (const key of [
+    "returnUrl",
+    "redirectUri",
+    "redirectUrl",
+    "redirect-to",
+    "return_uri",
+  ]) {
+    const dest = "https://www.example.org/signin";
+    const url =
+      "https://example.com/go?" + key + "=" + encodeURIComponent(dest);
+    assert.deepEqual(embeddedUrls(new URL(url)), [dest]);
+    assert.equal(isShareableUrl(url), true);
+    assert.equal(
+      isShareableUrl(url + encodeURIComponent("?token=private")),
+      false,
+    );
+  }
+});
 test("Nested and encoded redirects cannot carry private values through an allowed parameter", () => {
   for (const value of [
     "https://example.org/id/abcd",

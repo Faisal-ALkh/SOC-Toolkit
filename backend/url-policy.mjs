@@ -41,7 +41,7 @@ export function publicHost(name) {
 }
 
 const redirectKey =
-  /^(url|u|target|next|dest|destination|redirect|redirect_uri|redirect_url|redirect_to|return|returnto|return_url|continue|link|goto|out|r)$/i;
+  /^(url|u|target|next|dest|destination|redirect(?:[-_]?(?:uri|url|to))?|return(?:[-_]?(?:uri|url|to))?|continue|link|goto|out|r)$/i;
 export function embeddedUrls(u) {
   const list = new Set();
   for (const [key, raw] of u.searchParams) {
@@ -83,6 +83,14 @@ function publicPath(u) {
     u.username ||
     u.password ||
     !publicHost(u.hostname) ||
+    (/^(?:dash|dashboard|console|admin|manage)\./i.test(u.hostname) &&
+      u.pathname !== "/") ||
+    /\/(?:reset[-_]?password|password[-_]?reset|password[-_]?recovery|recover[-_]?password|verify[-_]?email|change[-_]?password|magic[-_]?link|activate[-_]?account)\/[^/]/i.test(
+      u.pathname,
+    ) ||
+    /\/(?:workers\/services\/view|settings\/(?:accounts?|teams?))\//i.test(
+      u.pathname,
+    ) ||
     /[^a-z\d./_~-]/i.test(u.pathname) ||
     /\/\//.test(u.pathname) ||
     /(?:^|[._/-])(?:private|hidden|accounts?|users?|profile|dashboard|tenants?|invite|invitation|auth|oauth2?|sso|callback|session(?:id)?|token|secret|keys?|bearer|credentials?|admin|internal|api[-_]?key|shared?|signed|verify|confirm|magic(?:link)?|otp|jwt|passcode|signature)(?:[._/-]|$)/i.test(

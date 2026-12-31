@@ -32,6 +32,35 @@ test("A fresh exact URL match is malicious even when another source fails", () =
   );
   assert.notEqual(verdict(domain, hits).label, "Malicious");
 });
+test("A related host or sanitized page cannot give the original URL a malicious verdict", () => {
+  for (const label of [
+    "Full URL",
+    "Redirect URL",
+    "Sanitized URL",
+    "Sanitized redirect",
+    "Root domain",
+    "Destination subdomain",
+  ]) {
+    const flag = (count: number) =>
+      verdict(url, [
+        {
+          name: "VirusTotal · " + label,
+          status: "Retrieved",
+          target: { label, type: "URL", value: url.value },
+          data: {
+            "Malicious engines": count + " / 91",
+            "Suspicious engines": "0 / 91",
+          },
+        },
+      ]);
+    assert.equal(flag(1).label, "Suspicious");
+    assert.equal(
+      flag(3).label,
+      ["Full URL", "Redirect URL"].includes(label) ? "Malicious" : "Suspicious",
+    );
+    assert.equal(flag(0).label, "Unknown");
+  }
+});
 test("Only a published malware sample match escalates a file hash", () => {
   const hash = classify("af".repeat(32));
   const eset = check(
