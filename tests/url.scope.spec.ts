@@ -8,7 +8,26 @@ const publicFile = "https://www.example.com/download/software.exe";
 const redirect =
   "https://example.com/redirect?url=https://fake-login.example.net/signin";
 const account = "ab12".repeat(8);
+const phishingPage = "http://testsafebrowsing.appspot.com/s/phishing.html";
 const scenarios = [
+  {
+    name: "public phishing test under a short route gets the full URL and domain",
+    value: phishingPage,
+    targets: [phishingPage, "testsafebrowsing.appspot.com"],
+    label: "Full URL",
+  },
+  {
+    name: "public page keeps an email private even in a short route",
+    value: phishingPage + "?email=DummyRecipient@example.org",
+    targets: [phishingPage, "testsafebrowsing.appspot.com"],
+    label: "Sanitized URL",
+  },
+  {
+    name: "private sharing code under a short route stays local",
+    value: "https://example.org/s/a8F92kLm7xQp39",
+    targets: ["example.org"],
+    label: "Domain",
+  },
   {
     name: "public download",
     value: publicFile,
@@ -92,9 +111,73 @@ const scenarios = [
   },
 ];
 
+// Replay the five public examples with deterministic engine totals. The
+// regression is about lookup scope and verdict logic, not vendor freshness.
+const eicar = "https://secure.eicar.org/eicar.com.txt";
+const wicar = "https://www.wicar.org/test-malware.html";
+const wrapper = "https://www.google.com/url?url=" + encodeURIComponent(eicar);
+for (const [title, input, flagged, score, total, verdict, label] of [
+  ["complete URL", eicar, eicar, 9, 3, "Malicious", "Full URL"],
+  [
+    "email",
+    wicar + "?email=analyst@example.org",
+    wicar,
+    1,
+    3,
+    "Suspicious",
+    "Sanitized URL",
+  ],
+  [
+    "token",
+    eicar + "?token=DEMO_ONLY",
+    eicar,
+    9,
+    3,
+    "Suspicious",
+    "Sanitized URL",
+  ],
+  [
+    "public short route",
+    phishingPage,
+    phishingPage,
+    11,
+    2,
+    "Malicious",
+    "Full URL",
+  ],
+  ["embedded destination", wrapper, eicar, 9, 6, "Malicious", "Redirect URL"],
+] as const)
+  test("Defanged URL regression · " + title, async ({ page, baseURL }) => {
+    const { reports, requests } = await openTool(
+      page,
+      baseURL!,
+      flagged,
+      score,
+    );
+    const raw = input.replace(/^https?:\/\/[^/]+/, (host) =>
+      host.replace("http", "hxxp").replace(":", "[:]").replaceAll(".", "[.]"),
+    );
+    await analyze(page, raw);
+    const results = page.locator(".urlResults");
+    await expect(results.locator(".engineScores")).toHaveCount(total);
+    await expect(page.locator(".intelVerdict h3")).toHaveText(verdict);
+    const row = results.locator(".vtRow").filter({ hasText: label });
+    await expect(row).toContainText(
+      score + " / " + (score > 1 ? 93 : 92) + " malicious",
+    );
+    expect(reports).toHaveLength(total);
+    expect(reports.some((r) => r.value === flagged)).toBe(true);
+    expect(requests.join(" ")).not.toMatch(/DEMO_ONLY|analyst(@|%40)example/i);
+  });
+
 // Keep sample URLs and email addresses inside the test browser, including when
 // exercising the deployed application. Only the application's own assets load.
-async function openTool(page: Page, baseURL: string, flagged: string) {
+async function openTool(
+  page: Page,
+  baseURL: string,
+  flagged: string,
+  score = 1,
+) {
   const requests: string[] = [];
   const reports: {
     value: string;
@@ -141,8 +224,8 @@ async function openTool(page: Page, baseURL: string, flagged: string) {
       const vt = query.vt
         ? {
             status: "ok",
-            total: 92,
-            malicious: hit ? 1 : 0,
+            total: hit && score > 1 ? 93 : 92,
+            malicious: hit ? score : 0,
             suspicious: hit ? 1 : 0,
             vendors: hit
               ? { malicious: ["Red Engine"], suspicious: ["Amber Engine"] }
@@ -234,7 +317,7 @@ for (const scenario of scenarios)
     );
     for (const record of reports)
       expect(record).toEqual({
-        type: record.value.startsWith("https://") ? "URL" : "Domain",
+        type: /^https?:\/\//.test(record.value) ? "URL" : "Domain",
         value: record.value,
         vt: true,
         abuse: false,
@@ -268,7 +351,7 @@ for (const scenario of scenarios)
         profile.getByText(text, { exact: false }).first(),
       ).toBeVisible();
     const privateData = new RegExp(
-      "DummyRecipient|DummyResetMarker|DummyNestedMarker|DummyWorker|qasecret|" +
+      "DummyRecipient|DummyResetMarker|DummyNestedMarker|DummyWorker|qasecret|a8F92kLm7xQp39|" +
         account,
       "i",
     );

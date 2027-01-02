@@ -126,6 +126,36 @@ const retrieve = async (input: string, vt = true, abuse = true) => {
     reports(input, vt, abuse).map((p) => lookup(p, controller)),
   );
 };
+test("Explicit URL authorities remain distinct from ambiguous filenames and private hosts", () => {
+  for (const host of [
+    "archive.zip",
+    "video.mov",
+    "example.sh",
+    "auth.example.org",
+  ]) {
+    const url = "https://" + host + "/login";
+    const cards = plan(classify(url), defaults);
+    assert.ok(
+      cards.some((x) => x.target?.value === url),
+      url,
+    );
+    assert.ok(
+      cards.some((x) => x.target?.value === host),
+      host,
+    );
+  }
+  for (const input of [
+    "archive.zip",
+    "video.mov",
+    "example.sh",
+    "https://auth-credential.example.org/login",
+    "https://tenant-12.example.org/login",
+    "https://secret.zip/login",
+  ]) {
+    const cards = plan(classify(input), defaults);
+    assert.ok(!cards.some((x) => x.get || x.link), input);
+  }
+});
 test("One reputation request shares only a validated address, hostname or file digest", async (t) => {
   const calls: Request[] = [];
   t.mock.method(globalThis, "fetch", async (url: string, o: RequestInit) => {

@@ -13,6 +13,7 @@ import {
   Moon,
   Trash2,
   ChevronRight,
+  VenetianMask,
 } from "lucide-react";
 import { defaults, sessionDefaults, type Config } from "./config";
 import { Settings } from "./settings";
@@ -20,6 +21,7 @@ import type { TeamData } from "./teamIntel";
 import { Sweep } from "./Sweep";
 import { Intel } from "./Intel";
 import { Decoder } from "./Decoder";
+import { Masker } from "./mask/Masker";
 import "@fontsource-variable/inter/index.css";
 import "./style.css";
 import "./chef.css";
@@ -63,6 +65,16 @@ const pages = [
       "Turn indicators into Splunk or Elastic queries. Split long lists into batches, set a time range or choose Splunk table columns.",
   },
   {
+    id: "masker",
+    title: "Masker",
+    icon: VenetianMask,
+    description:
+      "Mask sensitive information in logs, commands and text while preserving investigation context.",
+    tags: ["Masking", "Privacy", "Investigation"],
+    about:
+      "Mask sensitive details locally, review relationships and restore identifiers in a response. New Investigation or Clear All clears your mappings.",
+  },
+  {
     id: "settings",
     title: "Settings",
     icon: Settings2,
@@ -73,7 +85,7 @@ const pages = [
     id: "about",
     title: "About",
     icon: Info,
-    description: "Three tools for investigating security alerts.",
+    description: "Four tools for investigating security alerts.",
   },
 ];
 function ToolArt({ id }: { id: string }) {
@@ -87,7 +99,16 @@ function ToolArt({ id }: { id: string }) {
       strokeLinecap="round"
       strokeLinejoin="round"
     >
-      {id === "sweep" ? (
+      {id === "masker" ? (
+        <>
+          <path d="M0 15h61m7 0h70m8 0h46M25 42h41m15 0h50m10 0h46M4 69h34m6 0h88m8 0h49" />
+          <g className="trace">
+            <rect x="82" y="7" width="59" height="16" rx="5" />
+            <rect x="51" y="34" width="48" height="16" rx="5" />
+            <rect x="111" y="61" width="49" height="16" rx="5" />
+          </g>
+        </>
+      ) : id === "sweep" ? (
         <>
           <path d="M10 17h38m9 0h42m9 0h32M0 34h23m9 0h31m10 0h70m8 0h38M16 51h62m10 0h22m10 0h60M6 68h27m9 0h56m10 0h54" />
           <path className="trace" d="M109 5v74m-36-45h36M88 51h21" />
@@ -137,7 +158,7 @@ function App() {
     [c, setC] = useState(load),
     [team, setTeam] = useState<TeamData>(),
     [seed, setSeed] = useState(""),
-    [keys, setKeys] = useState([0, 0, 0, 0, 0, 0]);
+    [keys, setKeys] = useState(() => pages.map(() => 0));
   const p = pages[page],
     PageIcon = p.icon,
     light = c.theme === "Light";
@@ -221,7 +242,7 @@ function App() {
       requestAnimationFrame(() => document.querySelector("h1")?.focus());
     }
     function key(e: KeyboardEvent) {
-      if (e.altKey && !e.ctrlKey && !e.metaKey && /^[1-3]$/.test(e.key)) {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && /^[1-4]$/.test(e.key)) {
         e.preventDefault();
         location.hash = pages[+e.key].id;
         menu(false);
@@ -320,10 +341,10 @@ function App() {
         <nav aria-label="Tools">
           {nav(0)}
           <small>Tools</small>
-          {[1, 2, 3].map(nav)}
+          {[1, 2, 3, 4].map(nav)}
         </nav>
         <nav aria-label="Workspace" className="bottom">
-          {[4, 5].map(nav)}
+          {[5, 6].map(nav)}
         </nav>
         <small className="authorCredit">{credit}</small>
       </aside>
@@ -368,7 +389,7 @@ function App() {
           {page === 0 && (
             <div className="cards">
               {pages
-                .slice(1, 4)
+                .slice(1, 5)
                 .map(({ id, title, description, icon: Icon, tags }, i) => (
                   <a
                     className="tool"
@@ -415,16 +436,19 @@ function App() {
               reset={() => reset(3)}
             />
           </div>
-          {page === 4 && (
+          <div hidden={page !== 4}>
+            <Masker key={keys[4]} active={page === 4} reset={() => reset(4)} />
+          </div>
+          {page === 5 && (
             <Settings
-              key={keys[4]}
+              key={keys[5]}
               c={c}
               patch={patch}
               team={team}
               setTeam={setTeam}
             />
           )}
-          {page === 5 && (
+          {page === 6 && (
             <section className="aboutTools">
               <div className="aboutBrand">
                 <img src={logo} width="56" height="56" alt="" />
@@ -433,7 +457,7 @@ function App() {
                   <p>{credit}</p>
                 </div>
               </div>
-              {pages.slice(1, 4).map(({ id, title, about, icon: Icon }) => (
+              {pages.slice(1, 5).map(({ id, title, about, icon: Icon }) => (
                 <div key={id} data-tool={id}>
                   <h2>
                     <a href={"#" + id}>

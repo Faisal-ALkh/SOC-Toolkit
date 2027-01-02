@@ -2,6 +2,12 @@ import { fields, type Config } from "./config";
 import type { Row } from "./ioc";
 import type { bounds } from "./time";
 
+type SweepConfig = Config & {
+  index?: string;
+  indexes?: string[];
+  fieldNames?: Record<string, string>;
+};
+
 export function splunkIndex(input = "index=*") {
   const name = input.trim().replace(/^index\s*=\s*/i, "");
   // Accept a single name or wildcard pattern, including built-ins like _internal.
@@ -10,6 +16,26 @@ export function splunkIndex(input = "index=*") {
       "Enter one Splunk index or pattern, such as index=main or web_*.",
     );
   return "index=" + name;
+}
+
+export function splunkIndexes(inputs: string[]) {
+  if (!inputs.length) throw Error("Enter a Splunk index or pattern.");
+  const scopes = [...new Set(inputs.map(splunkIndex))];
+  return scopes.length === 1 ? scopes[0] : "(" + scopes.join(" OR ") + ")";
+}
+
+// Input values are identifiers, never commands, macros or expressions.
+// Quote display fields containing spaces as a single table column.
+export function fieldName(raw: string) {
+  const name = raw.trim();
+  if (
+    !/^[\p{L}\p{N}_][\p{L}\p{M}\p{N}_.: -]*$/u.test(name) ||
+    /[\p{Cc}\p{Cf}]/u.test(raw)
+  )
+    throw Error(
+      "Enter a field name using letters, numbers, spaces, underscores, dots, colons or hyphens.",
+    );
+  return name.includes(" ") ? '"' + name + '"' : name;
 }
 
 export function split<T>(rows: T[], count: number) {
@@ -25,19 +51,24 @@ export function split<T>(rows: T[], count: number) {
   });
 }
 
-export function table(c: Config) {
+export function table(c: SweepConfig) {
   if (!c.table) return "";
   const cols = [...new Set(c.columns)];
   if (!cols.length) throw Error("Choose at least one table column.");
   if (cols.some((name) => !Object.values(fields).includes(name)))
     throw Error("Unknown table column.");
-  return "| table " + cols.join(" ");
+  const names = cols.map((name) => fieldName(c.fieldNames?.[name] ?? name));
+  if (new Set(names).size !== names.length)
+    throw Error(
+      "Choose a different field name for each selected Splunk column.",
+    );
+  return "| table " + names.join(" ");
 }
 
 export function render(
   platform: "Splunk" | "Elastic",
   rows: Row[],
-  c: Config & { index?: string },
+  c: SweepConfig,
   t: ReturnType<typeof bounds>,
 ) {
   if (!rows.length) throw Error("Select indicators.");
@@ -61,7 +92,9 @@ export function render(
   });
   const group = "(" + clauses.join(" OR ") + ")";
   let strictEnd = "";
-  let prefix = spl ? splunkIndex(c.index) + " " : "";
+  let prefix = spl
+    ? splunkIndexes(c.indexes ?? [c.index ?? "index=*"]) + " "
+    : "";
   if (t) {
     const relative = t.moving && t.relative;
     if (spl) {

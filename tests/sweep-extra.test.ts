@@ -154,12 +154,75 @@ test("Private and internal values stay in unfielded searches", () => {
     '("192.168.0.1" OR "fc00::1" OR *app.corp*)',
   );
 });
-test("Only predefined columns can enter the table command", () => {
+test("Only known column IDs may be selected, including when editing field names", () => {
   for (const col of ["x", "custom.value", "host | table", "_raw\n"])
     assert.throws(() => table({ ...defaults, table: true, columns: [col] }));
   assert.equal(
     table({ ...defaults, table: true, columns: ["host", "user", "host"] }),
     "| table host user",
+  );
+});
+test("Indexes use an OR group for every Splunk batch, preserving time and column order", () => {
+  const settings = {
+    ...defaults,
+    indexes: ["index=web_*", "firewall-1", "web_*", "_internal"],
+    table: true,
+    columns: ["src_ip", "_time", "action", "user", "dest_ip"],
+    fieldNames: {
+      src_ip: "source.ip",
+      user: "User Name",
+      action: "event-action",
+      dest_ip: "Destination_IP",
+    },
+  };
+  const interval = bounds({ ...initial, range: "15m", moving: true });
+  for (const row of extract("1.1.1.1 example.org")) {
+    assert.equal(
+      render("Splunk", [row], settings, interval),
+      '(index=web_* OR index=firewall-1 OR index=_internal) earliest=-15m latest=now\n("' +
+        row.value +
+        '")\n| table source.ip _time event-action "User Name" Destination_IP',
+    );
+    assert.doesNotMatch(
+      render("Elastic", [row], settings, interval),
+      /index=|table|source\.ip/,
+    );
+  }
+});
+test("Unsafe or empty extra indexes and selected columns cannot alter a search", () => {
+  for (const invalid of [
+    "",
+    " ",
+    "src | head 1",
+    "[subsearch]",
+    "\x60macro\x60",
+    "$name$",
+    'a"b',
+    "line\nbreak",
+  ]) {
+    const rows = extract("1.1.1.1");
+    const indexConfig = { ...defaults, indexes: ["safe", invalid] };
+    assert.throws(
+      () => render("Splunk", rows, indexConfig, null),
+      /Splunk index/,
+    );
+    assert.equal(render("Elastic", rows, indexConfig, null), '("1.1.1.1")');
+    const c = { ...defaults, table: true, fieldNames: { action: invalid } };
+    assert.throws(() => render("Splunk", rows, c, null), /field name/);
+    assert.equal(render("Elastic", rows, c, null), '("1.1.1.1")');
+    assert.equal(table({ ...c, columns: ["host"] }), "| table host");
+  }
+  assert.throws(
+    () => table({ ...defaults, table: true, fieldNames: { action: "host" } }),
+    /different field name/,
+  );
+  assert.throws(() =>
+    render(
+      "Splunk",
+      extract("example.org"),
+      { ...defaults, indexes: [] },
+      null,
+    ),
   );
 });
 test("Domains cannot inject extra wildcard syntax", () => {

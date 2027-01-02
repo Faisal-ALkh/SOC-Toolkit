@@ -1,6 +1,6 @@
 # SOC Toolkit
 
-Investigate indicators, decode text and build SIEM searches in one browser tab. No sign-in or personal API keys required.
+Investigate indicators, decode text, build SIEM searches and mask sensitive details in one browser tab. No sign-in or personal API keys required.
 
 **[Open SOC Toolkit](https://faisal-alkh.github.io/SOC-Toolkit/)**
 
@@ -18,7 +18,13 @@ Collapse **Operations** or **Recipe** to give the editors more space. Combine co
 
 ## IOC Sweep Generator
 
-Paste indicators or send them from CyberChef. Choose Splunk, Elastic or both. Change the Splunk index (default `index=*`) and check that Splunk uses your device’s time zone. You can split searches into batches, add a time range and choose Splunk table columns. Copy the queries into your SIEM to run them.
+Paste indicators or send them from CyberChef. Choose Splunk, Elastic or both. Replace `index=*` with your first Splunk index and use **+** to add more. Edit table fields to match your SIEM and check that Splunk uses your device’s time zone. You can split searches into batches, add a time range and choose Splunk table columns. Copy the queries into your SIEM to run them.
+
+## Masker
+
+Paste logs, commands or notes. Optionally add aliases and confirmed subnets. Review the mappings, confirm roles and preview **Copy for AI** before sharing. Use **Restore Response** to replace known identifiers locally. Detected credentials cannot be restored.
+
+Masker works in your browser. **Clear** empties the editors and keeps the investigation. **New Investigation**, **Clear All** or reloading clears Masker’s mappings. Check the output for missed details and intentionally retained values.
 
 ## Privacy
 

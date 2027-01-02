@@ -1,6 +1,11 @@
 import { baseURL } from "./target";
 import { test, expect } from "@playwright/test";
-const toolNames = ["IOC Intelligence", "CyberChef", "IOC Sweep Generator"];
+const toolNames = [
+  "IOC Intelligence",
+  "CyberChef",
+  "IOC Sweep Generator",
+  "Masker",
+];
 const credit = "Made by Faisal.ALkherayef";
 test("dashboard, keyboard navigation, type filters, query generation and clipboard fallback", async ({
   page,
@@ -53,6 +58,10 @@ test("dashboard, keyboard navigation, type filters, query generation and clipboa
     await page.keyboard.press("Alt+" + (i + 1));
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(name);
   }
+  await page.keyboard.press("Alt+3");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(
+    "IOC Sweep Generator",
+  );
   await page.reload();
   const btn = (name: string) => page.getByRole("button", { name, exact: true });
   await page
@@ -121,8 +130,9 @@ test("mobile layout, light mode, malformed input, decoder to sweep", async ({
     /Domain\/URL.*email headers/,
     /Decode text.*extract indicators/,
     /Splunk or Elastic.*batches/,
+    /Mask sensitive details locally/,
   ]);
-  for (const id of ["intelligence", "decoder", "sweep"])
+  for (const id of ["intelligence", "decoder", "sweep", "masker"])
     await expect(about.locator(`[data-tool="${id}"] h2 a`)).toHaveAttribute(
       "href",
       "#" + id,
@@ -202,7 +212,9 @@ test.describe("Local date selection", () => {
     await expect(input("End")).toHaveCount(0);
     await expect(output).toHaveCount(0);
     await button("Generate queries").click();
-    await expect(output.first()).toContainText("earliest=12/15/2020:00:00:00 latest=now");
+    await expect(output.first()).toContainText(
+      "earliest=12/15/2020:00:00:00 latest=now",
+    );
     await expect(output.last()).toContainText('@timestamp < "now"');
     await input("Indicators").fill("fc00::1 host.internal example.org");
     await expect(output).toHaveCount(0);
@@ -273,9 +285,11 @@ test("Opt-in time, session-only settings, legacy defaults ignored", async ({
     "Local checks",
   );
   await expect(
-    page.locator("main > section").getByText(
-      /Preferences|Mappings|Timestamp field|Time zone|Splunk index|Max IOCs/i,
-    ),
+    page
+      .locator("main > section")
+      .getByText(
+        /Preferences|Mappings|Timestamp field|Time zone|Splunk index|Max IOCs/i,
+      ),
   ).toHaveCount(0);
   await page.getByLabel("Registry RDAP", { exact: true }).uncheck();
   await page.goto("./#sweep");
@@ -317,15 +331,29 @@ test("Opt-in time, session-only settings, legacy defaults ignored", async ({
   );
   expect(a).toBe(b);
   expect(c).toBe(d);
-  const [, start, end] = c.match(/^@timestamp >= "([^"]+)" AND @timestamp < "([^"]+)"$/)!;
+  const [, start, end] = c.match(
+    /^@timestamp >= "([^"]+)" AND @timestamp < "([^"]+)"$/,
+  )!;
   expect(Date.parse(end) - Date.parse(start)).toBe(3600000);
-  const [from, to] = await page.evaluate((dates) =>
-    dates.map((s) => {
-      const date = new Date(s);
-      const pad = (n: number) => String(n).padStart(2, "0");
-      return [pad(date.getMonth() + 1), pad(date.getDate()), date.getFullYear()].join("/") +
-        ":" + [date.getHours(), date.getMinutes(), date.getSeconds()].map(pad).join(":");
-    }), [start, end]);
+  const [from, to] = await page.evaluate(
+    (dates) =>
+      dates.map((s) => {
+        const date = new Date(s);
+        const pad = (n: number) => String(n).padStart(2, "0");
+        return (
+          [
+            pad(date.getMonth() + 1),
+            pad(date.getDate()),
+            date.getFullYear(),
+          ].join("/") +
+          ":" +
+          [date.getHours(), date.getMinutes(), date.getSeconds()]
+            .map(pad)
+            .join(":")
+        );
+      }),
+    [start, end],
+  );
   expect(a).toBe("index=* earliest=" + from + " latest=" + to);
   await page.getByLabel("Indicators", { exact: true }).fill("example.org");
   await page.getByRole("button", { name: "Extract IOCs" }).click();
@@ -390,7 +418,9 @@ test("Each Splunk copy is scoped once, including Copy All and table batches", as
   await field("SIEM").selectOption("Both");
   await field("Splunk index").fill("main");
   await button("Generate queries").click();
-  await expect(page.locator("article pre").first()).toContainText("index=main (");
+  await expect(page.locator("article pre").first()).toContainText(
+    "index=main (",
+  );
   await expect(page.locator("article pre").last()).not.toContainText("index=");
   await button("Reset").click();
   await expect(field("Splunk index")).toHaveValue("index=*");

@@ -1,8 +1,16 @@
 import { useState, useRef, useEffect, useMemo } from "react";
-import { ScanLine, Play, ListFilter, Table2, Clock3 } from "lucide-react";
+import {
+  ScanLine,
+  Play,
+  ListFilter,
+  Table2,
+  Clock3,
+  Plus,
+  X,
+} from "lucide-react";
 import { classify, indicatorCategory, merge, type Row } from "./ioc";
 import { initial, bounds, local } from "./time";
-import { splunkIndex } from "./query";
+import { fieldName, splunkIndex, table } from "./query";
 import { fields, type Config } from "./config";
 import { Input, Toggle, Select, Clip, useJob } from "./ui";
 import "./sweep.css";
@@ -126,22 +134,124 @@ function TimeRange({
   );
 }
 
-function Columns({ c, patch }: Props) {
+function Indexes({
+  indexes,
+  set,
+}: {
+  indexes: string[];
+  set: (values: string[]) => void;
+}) {
+  const container = useRef<HTMLDivElement>(null);
+  function focus(i: number) {
+    requestAnimationFrame(() =>
+      container.current?.querySelectorAll("input")[i]?.focus(),
+    );
+  }
+  return (
+    <div className="sweep-indexes" ref={container}>
+      {indexes.map((value, i) => {
+        let invalid = false;
+        try {
+          splunkIndex(value);
+        } catch {
+          invalid = true;
+        }
+        return (
+          <div className="sweep-index" key={i}>
+            <label>
+              Splunk index{i ? " " + (i + 1) : ""}
+              <input
+                type="text"
+                value={value}
+                spellCheck={false}
+                autoComplete="off"
+                autoCapitalize="none"
+                placeholder={i ? "index=web_*" : "index=*"}
+                aria-invalid={invalid}
+                aria-describedby={invalid ? "sweep-index-error" : undefined}
+                onChange={(e) => set(indexes.with(i, e.target.value))}
+              />
+            </label>
+            {indexes.length > 1 && (
+              <button
+                aria-label={"Remove Splunk index " + (i + 1)}
+                title="Remove index"
+                onClick={() => {
+                  set(indexes.filter((_, n) => n !== i));
+                  focus(Math.min(i, indexes.length - 2));
+                }}
+              >
+                <X aria-hidden />
+              </button>
+            )}
+            {i === indexes.length - 1 && (
+              <button
+                aria-label="Add Splunk index"
+                title="Add another index with OR"
+                onClick={() => {
+                  set([...indexes, ""]);
+                  focus(indexes.length);
+                }}
+              >
+                <Plus aria-hidden />
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function Columns({
+  c,
+  patch,
+  names,
+  set,
+}: Props & {
+  names: Record<string, string>;
+  set: (names: Record<string, string>) => void;
+}) {
   const choices = Object.entries(fields);
-  const toggles = choices.map(([name, value]) => (
-    <Toggle
-      key={value}
-      label={name}
-      value={c.columns.includes(value)}
-      set={(on) =>
-        patch({
-          columns: on
-            ? [...c.columns, value]
-            : c.columns.filter((v) => v !== value),
-        })
+  const toggles = choices.map(([name, value]) => {
+    const selected = c.columns.includes(value);
+    const field = names[value] ?? value;
+    let invalid = false;
+    if (selected) {
+      try {
+        fieldName(field);
+      } catch {
+        invalid = true;
       }
-    />
-  ));
+    }
+    return (
+      <div key={value}>
+        <Toggle
+          label={name}
+          value={selected}
+          set={(on) =>
+            patch({
+              columns: on
+                ? [...c.columns, value]
+                : c.columns.filter((v) => v !== value),
+            })
+          }
+        />
+        <input
+          type="text"
+          aria-label={name + " field name"}
+          aria-invalid={invalid}
+          autoComplete="off"
+          autoCapitalize="none"
+          spellCheck={false}
+          disabled={!selected}
+          value={field}
+          placeholder={value}
+          onChange={(e) => set({ ...names, [value]: e.target.value })}
+        />
+      </div>
+    );
+  });
   return (
     <div className="sweep-options">
       <div className="row">
@@ -150,6 +260,9 @@ function Columns({ c, patch }: Props) {
           Select all
         </button>
         <button onClick={() => patch({ columns: [] })}>Clear columns</button>
+        <button disabled={!Object.keys(names).length} onClick={() => set({})}>
+          Reset field names
+        </button>
       </div>
       <div className="sweep-columns">{toggles.slice(0, 8)}</div>
       {toggles.length > 8 && (
@@ -159,7 +272,10 @@ function Columns({ c, patch }: Props) {
         </details>
       )}
       {c.columns.length > 0 && (
-        <small>Columns appear in selection order.</small>
+        <small>
+          Edit selected field names to match your SIEM. Columns appear in
+          selection order.
+        </small>
       )}
     </div>
   );
@@ -202,7 +318,8 @@ export function Sweep({
     [mixed, setMixed] = useState(false),
     [rows, setRows] = useState<Row[]>([]),
     [filter, setFilter] = useState("All"),
-    [index, setIndex] = useState("index=*"),
+    [indexes, setIndexes] = useState(["index=*"]),
+    [fieldNames, setFieldNames] = useState<Record<string, string>>({}),
     [page, setPage] = useState(0),
     [time, setTime] = useState({
       ...initial,
@@ -225,7 +342,8 @@ export function Sweep({
     c.columns,
     time,
     timed,
-    index,
+    indexes,
+    fieldNames,
     rows,
     filter,
   ]);
@@ -270,9 +388,11 @@ export function Sweep({
   const hasDomains = chosen.some((x) => x.type === "Domain");
   const splunk = c.siem !== "Elastic";
   let indexError = "";
+  let wildcard = false;
   if (splunk) {
     try {
-      splunkIndex(index);
+      const values = indexes.map(splunkIndex);
+      wildcard = values.length > 1 && values.includes("index=*");
     } catch (e) {
       indexError = (e as Error).message;
     }
@@ -297,6 +417,13 @@ export function Sweep({
   if (!problem && splunk && c.table && !c.columns.length)
     problem =
       "Choose at least one Splunk column or turn off the results table.";
+  if (!problem && splunk && c.table) {
+    try {
+      table({ ...c, fieldNames });
+    } catch (e) {
+      problem = (e as Error).message;
+    }
+  }
   function generate() {
     invalidate();
     setVersion((v) => v + 1);
@@ -304,7 +431,7 @@ export function Sweep({
       {
         job: "render",
         rows: chosen,
-        c: { ...c, index },
+        c: { ...c, indexes, fieldNames },
         t: timed ? bounds(effectiveTime) : null,
         platforms: c.siem === "Both" ? ["Splunk", "Elastic"] : [c.siem],
       },
@@ -521,29 +648,14 @@ export function Sweep({
         )}
       </section>
       <section>
-        <div className="row">
+        <div className="row sweep-platform">
           <Select
             label="SIEM"
             list={["Both", "Splunk", "Elastic"]}
             value={c.siem}
             set={(siem) => patch({ siem })}
           />
-          {splunk && (
-            <label>
-              Splunk index
-              <input
-                type="text"
-                value={index}
-                spellCheck={false}
-                autoComplete="off"
-                autoCapitalize="none"
-                placeholder="index=*"
-                aria-invalid={!!indexError}
-                aria-describedby={indexError ? "sweep-index-error" : undefined}
-                onChange={(e) => setIndex(e.target.value)}
-              />
-            </label>
-          )}
+          {splunk && <Indexes indexes={indexes} set={setIndexes} />}
           <label>
             Split into
             <select
@@ -564,6 +676,12 @@ export function Sweep({
             {indexError}
           </p>
         )}
+        {wildcard && (
+          <small>
+            Indexes use OR. Replace index=* to limit your search to specific
+            indexes.
+          </small>
+        )}
         <div className="sweep-toggles">
           <div>
             <Clock3 aria-hidden />
@@ -581,7 +699,9 @@ export function Sweep({
           )}
         </div>
         {timed && <TimeRange t={effectiveTime} set={setTime} />}
-        {splunk && c.table && <Columns c={c} patch={patch} />}
+        {splunk && c.table && (
+          <Columns c={c} patch={patch} names={fieldNames} set={setFieldNames} />
+        )}
         {problem && <p role="alert">{problem}</p>}
         <div className="row">
           <button

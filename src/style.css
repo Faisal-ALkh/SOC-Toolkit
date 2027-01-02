@@ -71,6 +71,14 @@ body {
 [data-page="decoder"] {
   --active: var(--purple);
 }
+[data-tool="masker"],
+[data-page="masker"] {
+  --active: #ffc278;
+}
+.light [data-tool="masker"],
+.light[data-page="masker"] {
+  --active: #93420e;
+}
 [data-tool="sweep"],
 [data-tool="dashboard"],
 [data-tool="settings"],
@@ -407,7 +415,7 @@ h3 {
 }
 .cards {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 18px;
 }
 section,
@@ -703,6 +711,9 @@ dt {
     padding-inline: 0;
     justify-content: center;
   }
+}
+@container (max-width: 1160px) {
+  .cards { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
 @container (max-width: 940px) {
   .cards {

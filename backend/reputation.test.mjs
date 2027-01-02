@@ -231,6 +231,10 @@ test("Browser and Worker agree on exact, sanitized, and host-only examples", () 
 test("Short reset codes and private dashboards keep their entire path local", () => {
   for (const path of [
     "example.com/reset-password/abcd",
+    "example.org/confirmEmail/6543",
+    "example.org/forgot-password/6543",
+    "example.org/verifyAccount/6543",
+    "example.org/email-verification/6543",
     "example.org/password_reset/lisa?lang=en",
     "dash.example.com/acme/workers/services/view/demo/production/settings",
     "console.example.org/acme",
@@ -238,6 +242,83 @@ test("Short reset codes and private dashboards keep their entire path local", ()
     const value = "https://" + path;
     assert.equal(isShareableUrl(value), false);
     assert.equal(urlScope(value).kind, "Host only");
+  }
+});
+test("Known public pages pass without opening short sharing codes or private paths", () => {
+  for (const target of [
+    "http://testsafebrowsing.appspot.com/s/phishing.html",
+    "https://example.net/en/s/malware.html",
+    "https://example.org/t/index.php",
+    "https://example.org/c/SIGNIN.HTM",
+    "https://example.org/accounts/login",
+    "https://example.net/auth/sign-in",
+    "https://example.org/office365/login",
+    "https://example.org/wp-admin/index.php",
+    "https://admin.example.org/login",
+    "https://auth.example.org/signin",
+    "https://archive.zip/login",
+    "https://video.mov/docs",
+    "https://example.sh/download",
+    "https://example.org/s/phishing.html?lang=en&page=2",
+  ]) {
+    assert.deepEqual(urlScope(target), { kind: "Full URL", target });
+    assert.equal(isShareableUrl(target), true, target);
+    const wrapped = "https://example.com/go?next=" + encodeURIComponent(target);
+    assert.equal(isShareableUrl(wrapped), true, wrapped);
+  }
+  for (const path of [
+    "/s/a8F92kLm7xQp39",
+    "/u/alice",
+    "/pwreset/dummy",
+    "/webauthn/dummy",
+    "/new-password/dummy",
+    "/s/a8F92kLm7xQp39.html",
+    "/s/short",
+    "/s/lisa.html",
+    "/s/phishing.html/private",
+    "/s/abcd/login",
+    "/s/ab12abcd/phishing.html",
+    "/s/phishing%2Ehtml",
+    "/s/%2e%2e/index.html",
+    "/c/alice.php",
+    "/t/xy",
+    "/account/lisa",
+    "/reset/login/index.html",
+    "/id/s/login.html",
+    "/password/reset/verify.html",
+    "/invite/s/phishing.html",
+    "/private/t/login.html",
+    "/admin/workers/index.php",
+    "/sign-in/XmAB",
+    "/~alice/index.html",
+    "/teams/finance",
+    "/pwd/abcd",
+    "/reports/10.0.0.1",
+    "/join/group",
+    "/file/d/alice/view",
+    "/document/d/sharecode",
+    "/drive/folders/abcd",
+    "/download/A91b.php",
+  ]) {
+    const link = "https://example.org" + path;
+    assert.deepEqual(urlScope(link), { kind: "Host only" }, path);
+    assert.equal(isShareableUrl(link), false, link);
+    const wrapped = "https://example.com/go?url=" + encodeURIComponent(link);
+    assert.equal(isShareableUrl(wrapped), false, wrapped);
+  }
+  for (const suffix of [
+    "?token=DEMO_ONLY",
+    "?email=someone@example.org",
+    "?unknown=anything",
+    "?next=https://example.org/s/unknown",
+    "#private",
+  ]) {
+    const target = "https://example.org/s/phishing.html";
+    assert.deepEqual(urlScope(target + suffix), {
+      kind: "Sanitized URL",
+      target,
+    });
+    assert.equal(isShareableUrl(target + suffix), false);
   }
 });
 test("Redirect aliases extract the destination while protecting nested secrets", () => {
@@ -316,6 +397,9 @@ test("Blocked and sensitive URLs never leave the Worker or consume a provider re
       "/workers/services/view/demo/production/settings",
     "https://example.org/redirect?url=https%3A%2F%2Fprivate.example.org%2Freset%3Ftoken%3Ddemo",
     "https://example.org/#access_token=private",
+    "https://example.org/s/a8F92kLm7xQp39",
+    "https://example.org/s/phishing.html?token=private",
+    "https://example.org/secret/s/phishing.html",
     "https://example.org/" + "x".repeat(4097),
   ])
     assert.equal((await check(value)).status, 400, value);
@@ -406,6 +490,7 @@ test("URL reports accept public IPv4, IPv6 and long canonical public paths witho
     return Response.json({ data });
   });
   for (const value of [
+    "http://testsafebrowsing.appspot.com/s/phishing.html",
     "https://8.8.8.8/login",
     "https://[2001:4860:4860::8888]/help",
     "https://example.org/" + "docs/".repeat(80) + "guide?page=2",
@@ -415,7 +500,7 @@ test("URL reports accept public IPv4, IPv6 and long canonical public paths witho
       vt: { ...expected, id: "c".repeat(64) },
     });
   }
-  assert.equal(f.mock.callCount(), 3);
+  assert.equal(f.mock.callCount(), 4);
 });
 test("Vendor lists across host and hash reports are deduplicated, filtered and grouped by normalized categories", async (t) => {
   let data;

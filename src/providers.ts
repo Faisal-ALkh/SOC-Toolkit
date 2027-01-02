@@ -626,7 +626,7 @@ export function eligible(row: Row) {
     row.type === "Invalid" ||
     (row.type === "Email" && host.type !== "Domain") ||
     host.scope !== "Public" ||
-    host.issue === "Possible filename"
+    (host.issue === "Possible filename" && row.type !== "URL")
   )
     return false;
   if (row.type === "URL" && !publicHost(host.value)) return false;
@@ -640,19 +640,7 @@ export function eligible(row: Row) {
     )
   )
     return false;
-  return (
-    host.type === "Domain" &&
-    !v
-      .split(".")
-      .some(
-        (label) =>
-          /^(?:internal|intranet|private|localhost|corp|local|lan|vpn-internal)(?:-|$)|password|apikey|secret|access-token|sessionid|^(?:token|session|key|auth|bearer|api-key|jwt|pass|credential)(?:-|$)/i.test(
-            label,
-          ) ||
-          label.length >= 32 ||
-          (label.length >= 18 && /\d/.test(label) && /[a-z]/i.test(label)),
-      )
-  );
+  return host.type === "Domain" && publicHost(v);
 }
 export function plan(row: Row, c: Config, cache?: UrlCache) {
   const plans: Plan[] = [];

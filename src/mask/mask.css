@@ -1,0 +1,379 @@
+.mx {
+  --mx-accent: var(--active);
+}
+.mxPanel {
+  margin: 0 0 14px;
+  background: var(--card);
+  padding: 14px 19px;
+  box-shadow: var(--shadow);
+  border: 1px solid var(--border);
+  border-radius: 13px;
+}
+.mxPanel > summary {
+  font-size: 15px;
+}
+.mxPanel > summary::marker,
+.mxPanel > summary svg,
+.mxBar h2 svg {
+  color: var(--active);
+}
+.mxPanel > summary svg {
+  margin: 0 7px 0 4px;
+}
+.mxPanel > summary small {
+  font-weight: 450;
+  margin-inline-start: 10px;
+}
+.mxRetained {
+  font-size: 13px;
+  color: var(--active);
+  margin: 10px 0;
+}
+.mxBar,
+.mxTags,
+.mxSummary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.mxBar h2,
+.mxBar strong {
+  margin: 0 auto 0 0;
+  font-size: 15px;
+}
+.mxBar button {
+  padding: 7px 11px;
+  min-height: 36px;
+}
+.mxBar small,
+.mxSummary small {
+  font-size: 12px;
+}
+.mxGrid,
+.mxRestore {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr));
+  gap: 15px;
+  margin: 15px 0;
+}
+.mxTags {
+  margin-top: 5px;
+  gap: 4px;
+}
+.mxTags .chip {
+  padding: 1px 2px;
+  max-width: 100%;
+}
+.mxTags button {
+  font: inherit;
+  text-align: left;
+  display: block;
+}
+.mxTags button svg {
+  width: 14px;
+}
+.mxWork {
+  padding: 16px 19px;
+  margin-bottom: 12px;
+}
+.mxEditors,
+.mxRestore {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.mxEditors.expanded {
+  grid-template-columns: 1fr;
+}
+.mxEditors .mxBar {
+  margin: 12px 0 6px;
+}
+.mxEditors .mxBar button,
+.mxSearch button[aria-label] {
+  border-color: transparent;
+  min-height: 30px;
+  background: none;
+  color: var(--muted);
+  padding: 4px;
+}
+.mxCode {
+  position: relative;
+  height: clamp(260px, 35vh, 650px);
+  border: 1px solid var(--control-border);
+  background: var(--well);
+  border-radius: 9px;
+  overflow: hidden;
+  resize: vertical;
+  min-height: 160px;
+}
+.mxCode:focus-within {
+  border-color: var(--active);
+  box-shadow: 0 0 0 1px var(--active);
+}
+.expanded .mxCode {
+  height: 62vh;
+}
+.mxCode textarea,
+.mxLines,
+.mxMarks {
+  margin: 0;
+  padding: 12px 10px;
+  line-height: 23px;
+  font:
+    14px/23px ui-monospace,
+    Consolas,
+    monospace;
+  font-variant-ligatures: none;
+  white-space: pre;
+  overflow-wrap: normal;
+  tab-size: 4;
+  border: 0;
+  position: absolute;
+  inset: 0 0 0 49px;
+  width: calc(100% - 49px);
+  height: 100%;
+  border-radius: 0;
+  resize: none;
+  background: transparent;
+}
+.mxCode textarea {
+  overflow: auto;
+  outline: none;
+}
+.mxLines,
+.mxMarks {
+  user-select: none;
+  pointer-events: none;
+  overflow: hidden;
+  padding-bottom: 40px;
+}
+.mxLines {
+  inset-inline-start: 0;
+  width: 49px;
+  text-align: right;
+  color: var(--muted);
+  border-right: 1px solid var(--border);
+  background: color-mix(in srgb, var(--card) 55%, transparent);
+}
+.mxMarks {
+  color: transparent;
+  padding-right: 40px;
+}
+.mxMarks mark {
+  color: transparent;
+  background: color-mix(in srgb, var(--blue) 22%, transparent);
+  border-radius: 2px;
+}
+.mxMarks mark.current {
+  background: color-mix(in srgb, var(--active) 36%, transparent);
+  box-shadow: 0 1px var(--active);
+}
+.mxSearch {
+  margin: 12px 0;
+  color: var(--muted);
+}
+.mxSearch input {
+  max-width: 300px;
+  flex: 1 1 150px;
+  font-size: 13px;
+  padding: 7px 9px;
+}
+.mxSearch button:last-child {
+  margin-left: auto;
+}
+.mxCopy {
+  padding-top: 13px;
+  border-top: 1px solid var(--border);
+  gap: 10px;
+}
+.mxCopy > button:first-child,
+.mxDialog > button:last-child {
+  background: var(--active);
+  border-color: var(--active);
+  color: var(--on-action);
+  font-weight: 650;
+}
+.mxCopy label {
+  color: var(--muted);
+}
+.mxSummary {
+  margin: 12px 0;
+}
+.mxSummary button {
+  min-height: 30px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  background: var(--card);
+  padding: 4px 11px;
+  font-size: 12px;
+}
+.mxSummary b {
+  color: var(--blue);
+}
+.mxSummary button.mxWarn,
+.mxSummary .mxWarn b,
+.mxWarnings summary {
+  color: var(--active);
+}
+.mxFilters {
+  margin: 15px 0 10px;
+}
+.mxFilters > select {
+  width: auto;
+}
+.mxFilters > input {
+  flex: 1 1 180px;
+  max-width: 380px;
+}
+.mxInspect {
+  padding: 12px;
+  background: var(--well);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-top: 10px;
+}
+.mxInspect .mxBar + .mxBar {
+  margin-top: 8px;
+}
+.mxScroll {
+  overflow: auto;
+  margin: 12px 0;
+  max-height: 560px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.mxScroll table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: auto;
+  font-size: 12px;
+}
+.mxScroll th,
+.mxScroll td {
+  text-align: left;
+  padding: 9px 10px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--border);
+  min-width: 102px;
+  max-width: 220px;
+}
+.mxScroll td:first-child:has(input),
+.mxScroll th:first-child:has(input) {
+  min-width: auto;
+}
+.mxScroll .mxNat :is(th, td) {
+  min-width: 78px;
+  padding: 10px 7px;
+}
+.mxScroll .mxNat :is(th, td):is(:nth-child(2), :nth-child(5), :nth-child(10)) {
+  min-width: 105px;
+}
+.mxScroll .mxNat :is(th, td):is(:nth-child(3), :nth-child(6)) {
+  min-width: 153px;
+}
+.mxScroll .mxNat td:nth-child(6) {
+  font-family: ui-monospace, Consolas, monospace;
+  color: var(--teal);
+}
+.mxScroll .mxNat :is(th, td):is(:nth-child(4), :nth-child(7)) {
+  min-width: 60px;
+}
+.mxScroll th {
+  position: sticky;
+  top: 0;
+  background: var(--well);
+  color: var(--muted);
+  vertical-align: middle;
+}
+.mxScroll td small {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+}
+.mxScroll td:nth-child(3) {
+  font-family: ui-monospace, Consolas, monospace;
+  color: var(--teal);
+}
+.mxScroll button {
+  padding: 0;
+  margin-right: 6px;
+  min-height: 23px;
+  font-size: 12px;
+  background: none;
+  color: var(--blue);
+  text-align: left;
+  display: inline;
+  border: none;
+  overflow-wrap: anywhere;
+}
+.mxScroll button:hover {
+  text-decoration: underline;
+}
+.mxScroll th button {
+  color: inherit;
+}
+.mxScroll th svg {
+  height: 12px;
+  width: 12px;
+  margin-left: 4px;
+}
+.mxCurrent {
+  background: color-mix(in srgb, var(--blue) 10%, var(--card));
+}
+.mxDialog {
+  margin: auto;
+  padding: 18px;
+  max-width: min(840px, 94vw);
+  width: 100%;
+  background: var(--card);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  max-height: 90dvh;
+  overflow: auto;
+}
+.mxDialog::backdrop {
+  background: #010614aa;
+}
+.mxDialog label,
+.mxDialog form > .mxBar {
+  margin-block: 12px;
+}
+.mxDialog pre.wrap {
+  max-height: 60dvh;
+}
+@container (max-width:790px) {
+  .mxEditors,
+  .mxRestore {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .mxWork,
+  .mxPanel {
+    padding: 12px;
+  }
+  .mxCode {
+    height: 220px;
+  }
+  .mxBar .grow {
+    display: none;
+  }
+  .mxBar button {
+    font-size: 12px;
+    padding: 6px 8px;
+  }
+  .mxPanel summary small {
+    display: block;
+    margin: 3px 0 0 19px;
+  }
+  .mxSearch input {
+    max-width: 100%;
+  }
+  .mxSearch button:last-child {
+    margin: 0;
+  }
+  .mxCopy label.toggle {
+    font-size: 12px;
+  }
+}

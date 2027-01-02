@@ -12,6 +12,31 @@
 .sweep .row {
   align-items: center;
 }
+.sweep .sweep-platform {
+  align-items: flex-start;
+}
+.sweep-indexes {
+  flex: 1.5 1 240px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 10px;
+}
+.sweep-index {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+.sweep-index button {
+  padding: 8px 10px;
+  min-height: 40px;
+}
+.sweep-index button:last-child[aria-label="Add Splunk index"] {
+  color: var(--teal);
+  border-color: color-mix(in srgb, var(--teal) 48%, var(--border));
+}
+.sweep input[aria-invalid="true"] {
+  border-color: #e56868;
+}
 .sweep .sweep-options .row {
   align-items: end;
 }
@@ -58,11 +83,23 @@
 }
 .sweep-columns {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
-  gap: 0 12px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 165px), 1fr));
+  gap: 8px 12px;
 }
 .sweep-columns .toggle {
   color: var(--text);
+}
+.sweep-columns input[type="text"] {
+  width: 100%;
+  font:
+    13px/1.5 ui-monospace,
+    Consolas,
+    monospace;
+  padding: 7px 9px;
+}
+.sweep-columns input:disabled {
+  opacity: 0.55;
+  border-color: var(--border);
 }
 .sweep-filter button {
   min-height: 33px;
@@ -127,6 +164,17 @@
   max-height: 260px;
 }
 @media (max-width: 800px) {
+  .sweep .sweep-platform {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .sweep-indexes {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .sweep-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .sweep-candidate {
     grid-template-columns: auto 1fr;
   }

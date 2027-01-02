@@ -20,7 +20,9 @@ export function publicHost(name) {
     parsed.domain &&
     host.length <= 253 &&
     !host.endsWith(".") &&
-    !/\.(?:test|invalid|example|arpa|onion|home|alt|local|internal|lan|corp|localhost|private|exe|dll|txt|log|json|csv|zip|mov|pdf|js|docx?|sh|ps1|bat|bin|png|jpg|msi)$/i.test(
+    // .zip, .mov and .sh can be real URL authorities. The input layer still
+    // keeps ambiguous bare filenames local.
+    !/\.(?:test|invalid|example|arpa|onion|home|alt|local|internal|lan|corp|localhost|private|exe|dll|txt|log|json|csv|pdf|js|docx?|ps1|bat|bin|png|jpg|msi)$/i.test(
       host,
     ) &&
     !host
@@ -28,7 +30,7 @@ export function publicHost(name) {
       .some(
         (s) =>
           !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(s) ||
-          /^(?:internal|intranet|private|localhost|corp|local|lan|vpn-internal|token|session|key|auth|bearer|api-key|jwt|pass|credential)(?:-|$)|password|apikey|secret|access-token|sessionid|^(?:account|user|org|tenant|id)-[a-z\d]*\d/i.test(
+          /^(?:internal|intranet|private|localhost|corp|local|lan|vpn-internal|token|session|key|bearer|api-key|jwt|pass|credential)(?:-|$)|^auth-|password|apikey|secret|access-token|sessionid|^(?:account|user|org|tenant|id)-[a-z\d]*\d/i.test(
             s,
           ) ||
           s.length >= 32 ||
@@ -76,41 +78,78 @@ function ambiguousPath(value) {
   );
 }
 
+// A short route can carry either an opaque sharing code or a conventional
+// public page. Only recognize a complete, non-personal page name here.
+// An extension alone cannot establish that a filename is public.
+const pageName =
+  /^(?:index|default|home|log[-_]?in|sign[-_]?in|phishing|malware|unwanted|download|test|warning|safe[-_]?browsing|security|verify|confirm|office[-_]?365|microsoft[-_]?365|m365|wp-login|(?:check-desktop|feature-settings-check)-phishing-page)(?:\.(?:html?|shtml|php|aspx?|jsp))?$/i;
+const pageExtension = /\.(?:html?|shtml|php|aspx?|jsp)$/i;
+function pathForChecks(path) {
+  // Substitute only for validation. All ancestors still have to pass, and
+  // report lookups always use the actual, case-sensitive path.
+  const parts = path.split("/");
+  if (parts.at(-1) === "") parts.pop();
+  const name = parts.at(-1) ?? "";
+  const parent = parts.at(-2) ?? "";
+  if (pageName.test(name)) {
+    if (
+      (/^(?:s|c|t)$/i.test(parent) && pageExtension.test(name)) ||
+      (/^(?:login|signin|accounts?|auth|admin|wp-admin|sso)$/i.test(parent) &&
+        /^(?:index|default|log[-_]?in|sign[-_]?in)(?:\.|$)/i.test(name))
+    )
+      parts.pop();
+    parts[parts.length - 1] = "page";
+  }
+  return parts
+    .map((part) =>
+      /^(?:office[-_]?365|microsoft[-_]?365|m365)$/i.test(part)
+        ? "office"
+        : part,
+    )
+    .join("/");
+}
+
 function publicPath(u) {
   // Filter account-specific routes even when the identifier is short.
   // Bare /login or /password/reset can still be checked as public paths.
+  const path = pathForChecks(u.pathname);
   if (
     u.username ||
     u.password ||
     !publicHost(u.hostname) ||
-    (/^(?:dash|dashboard|console|admin|manage)\./i.test(u.hostname) &&
-      u.pathname !== "/") ||
-    /\/(?:reset[-_]?password|password[-_]?reset|password[-_]?recovery|recover[-_]?password|verify[-_]?email|change[-_]?password|magic[-_]?link|activate[-_]?account)\/[^/]/i.test(
-      u.pathname,
+    (/^(?:dash|dashboard|console|admin|auth|manage)\./i.test(u.hostname) &&
+      u.pathname !== "/" &&
+      !/^\/(?:log[-_]?in|sign[-_]?in)(?:\.(?:html?|php|aspx?))?\/?$/i.test(
+        u.pathname,
+      )) ||
+    /\/(?:(?:forgot|reset|recover|change)[-_]?password|password[-_]?(?:reset|recovery)|(?:verify|confirm|activate)[-_]?(?:e[-_]?mail|account|user)|(?:e[-_]?mail|account)[-_]?(?:verification|confirmation|recovery)|magic[-_]?link)\/[^/]/i.test(
+      path,
     ) ||
     /\/(?:workers\/services\/view|settings\/(?:accounts?|teams?))\//i.test(
-      u.pathname,
+      path,
     ) ||
-    /[^a-z\d./_~-]/i.test(u.pathname) ||
+    /[^a-z\d./_-]/i.test(u.pathname) ||
     /\/\//.test(u.pathname) ||
-    /(?:^|[._/-])(?:private|hidden|accounts?|users?|profile|dashboard|tenants?|invite|invitation|auth|oauth2?|sso|callback|session(?:id)?|token|secret|keys?|bearer|credentials?|admin|internal|api[-_]?key|shared?|signed|verify|confirm|magic(?:link)?|otp|jwt|passcode|signature)(?:[._/-]|$)/i.test(
-      u.pathname,
+    /(?:^|[._/-])(?:private|hidden|accounts?|users?|profile|dashboard|tenants?|invite|invitation|auth|oauth2?|sso|callback|session(?:id)?|token|secret|keys?|bearer|credentials?|admin|internal|api[-_]?key|shared?|signed|verify|confirm|magic(?:link)?|otp|jwt|passcode|signature|passphrase|passwd|pwd|csrf|nonce)(?:[._/-]|$)/i.test(
+      path,
     ) ||
-    /\/(?:id|uid|sid|code|s|c|t|me|login|signin|reset|recover|activate|unsubscribe|access|ticket|billing|settings)\/[^/]/i.test(
-      u.pathname,
+    /\/(?:id|uid|sid|code|s|c|t|u|me|webauthn|new[-_]?password|pw[-_]?reset|log[-_]?in|sign[-_]?in|reset|recover|activate|unsubscribe|access|ticket|billing|settings|join|redeem|recovery|unlock|teams?|orgs?|customers?|clients?|members?|(?:file|document|presentation|spreadsheets)\/d|drive\/folders)\/[^/]/i.test(
+      path,
     ) ||
-    /\/password\/(?!reset\/?$)[^/]/i.test(u.pathname)
+    /\/password\/(?!reset\/?$)[^/]/i.test(path)
   )
     return false;
-  return u.pathname
+  return path
     .split("/")
     .every(
       (part) =>
         !/(?:\d{5}|[a-f\d]{12}|[a-z\d_-]{20}|(?:token|secret|sessionid|password|apikey|accesskey)[-_.]?.)/i.test(
           part,
         ) &&
+        !/^(?:[\da-f]{8}-[\da-f]{4}-|eyJ[a-z0-9_-]+\.)/i.test(part) &&
+        !/(?:^|[._-])(?:\d{1,3}[.-]){3}\d{1,3}(?:[._-]|$)/.test(part) &&
         !(
-          /^[a-z\d_-]{4,}$/i.test(part) &&
+          /^[a-z\d_-]{4,}(?:\.[a-z]{1,5})?$/i.test(part) &&
           /[a-z]/i.test(part) &&
           /\d/.test(part)
         ) &&

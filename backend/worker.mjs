@@ -1,4 +1,4 @@
-import { isShareableUrl } from "./url-policy.mjs";
+import { isShareableUrl, publicHost } from "./url-policy.mjs";
 
 const site = "https://faisal-alkh.github.io";
 const blocked =
@@ -142,23 +142,8 @@ function route(type, v) {
       ? "ip_addresses"
       : null;
   if (type === "Domain") {
-    if (
-      !/\.(?:[a-z]{2,31}|xn--[a-z0-9-]{2,27})$/.test(v) ||
-      /\.(?:test|invalid|example|arpa|onion|home|alt|local|internal|lan|corp|localhost|private|exe|dll|txt|log|json|csv|zip|mov|pdf|js|docx?|sh|ps1|bat|bin|png|jpg|msi)$/.test(
-        v,
-      )
-    )
+    if (!/\.(?:[a-z]{2,31}|xn--[a-z0-9-]{2,27})$/.test(v) || !publicHost(v))
       return;
-    for (const label of v.split(".")) {
-      if (!/^[a-z0-9](?:[a-z0-9-]{0,29}[a-z0-9])?$/.test(label)) return;
-      if (
-        /^(?:internal|intranet|private|localhost|corp|local|lan|vpn-internal|token|session|key|auth|bearer|api-key|jwt|pass|credential)(?:-|$)|password|apikey|secret|access-token|sessionid/.test(
-          label,
-        )
-      )
-        return;
-      if (label.length >= 18 && /\d/.test(label) && /[a-z]/.test(label)) return;
-    }
     if ((v.match(/(?:\d{1,3}\.){3}\d{1,3}/g) || []).some((x) => !address(x)))
       return;
     if (new URL("https://" + v).hostname !== v) return;

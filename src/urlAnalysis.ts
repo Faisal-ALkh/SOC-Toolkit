@@ -52,7 +52,11 @@ export function analyzeUrl(row: Row) {
   const dest = destinations[0] && classify(destinations[0]);
   if (dest && dest.type === "URL" && dest.host) {
     const child = classify(dest.host);
-    if (child.scope === "Public" && !child.issue && publicHost(dest.host)) {
+    if (
+      child.scope === "Public" &&
+      (!child.issue || child.issue === "Possible filename") &&
+      publicHost(dest.host)
+    ) {
       const childScope = urlScope(dest.value);
       if (childScope.target)
         add(
